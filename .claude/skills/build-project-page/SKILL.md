@@ -33,6 +33,10 @@ non-negotiables run through every phase:
 
 ## Trust these (repo facts — getting them wrong corrupts a page or the live site)
 
+- **The Plain Text mirror is disconnected (since 7 Dec 2026).** Its pre-commit
+  hook is renamed to `.git/hooks/pre-commit.disabled`. Skip every plain-text
+  step below (refreshing the mirror, applying his `.txt` edits) unless Raphael
+  asks for it again.
 - **`.md` is the source of truth; `.txt` is a plain-prose mirror he edits.** The
   site builds from the `.md`. `scripts/export-plain-text.js` writes a *readable*
   `.txt` mirror — a one-line tagline, `## headings`, plain body paragraphs, and

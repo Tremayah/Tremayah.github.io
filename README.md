@@ -77,14 +77,10 @@ To actually put a project on the grid, give it a slot in the `cells` array near 
 (rendered into `.more-grid` below the fold), and add its id to `src/openable.ts` so its
 write-up is embedded and deep-linkable.
 
-Projects also mirror to a `Plain Text/<slug>/<slug>.txt` folder on each commit (see
-`scripts/export-plain-text.js`) — Raphael drops reference images into those folders and edits
-project copy in the `.txt` files. The `.txt` is a plain-prose mirror (tagline, `## headings`,
-body paragraphs, read-only `[ note ]` lines for images) with **no strict syntax**: the markdown
-is the source of truth and there's no auto-import. Edited `.txt` files are left untouched and
-listed in `Plain Text/_PENDING-EDITS.txt`; their word changes are folded into the markdown by
-hand on the next push (then `node scripts/export-plain-text.js --force` refreshes the mirror).
-See the script header and `Plain Text/_read-me-first.txt`.
+The Plain Text mirror (`scripts/export-plain-text.js`, which copied each project to a
+`Plain Text/<slug>/<slug>.txt` file on every commit) is **disconnected** as of 7 Dec 2026: its
+pre-commit hook is renamed to `.git/hooks/pre-commit.disabled`. The markdown is the only copy
+that matters. Rename the hook back to `pre-commit` to turn the mirror on again.
 
 - **Image galleries** inside a project's Markdown: `<div class="img-grid">` (3-up square
   crops), `<div class="hero-pair">` (2-up 3:2), or `<div class="hero-trio">`. Any image in a

@@ -105,16 +105,14 @@ The files that matter:
   `PX` (pixel-cell size).
 
 Projects are markdown in `src/content/projects/*.md` — the **source of truth**; the site builds
-from them. A **pre-commit hook** mirrors each to `…/Plain Text/<slug>/<slug>.txt` (one folder
-per project, so images can be dropped alongside) via `scripts/export-plain-text.js`. The `.txt`
-is a **plain-prose mirror** (a one-line tagline, `## headings`, body paragraphs, and read-only
-`[ note ]` lines marking where a photo/carousel sits) — **no strict syntax**. Raphael edits the
-words; there is **no auto-import**. The export protects any `.txt` edited since its last export
-(left untouched, listed in `…/Plain Text/_PENDING-EDITS.txt`); on the next push Claude folds
-those word changes into the `.md` by hand, then runs `export-plain-text.js --force` to refresh
-the mirror. See `…/Plain Text/_read-me-first.txt` (for Raphael) and the `build-project-page`
-skill ("Applying his plain-text edits"). Committing prints an export log — expected. The hook
-only ever removes a derived `.txt`, never a project folder.
+from them.
+
+**The Plain Text mirror is disconnected (since 7 Dec 2026, Raphael's call).** It used to run from
+a pre-commit hook, copying each project to `…/Plain Text/<slug>/<slug>.txt` via
+`scripts/export-plain-text.js`. The hook is renamed to `.git/hooks/pre-commit.disabled`, so
+committing no longer touches the Plain Text folder, and nothing there is kept in step with the
+site. Don't run the export or fold `.txt` edits into the `.md` unless he asks. The script and
+the folder are left as they were, and renaming the hook back to `pre-commit` reconnects it.
 
 ## Gotchas
 
