@@ -575,9 +575,12 @@ function unlockScroll(): void {
 /* Keep the tab title in step with what's open, so History-API navigation (and a
    cold deep-link → home) matches the per-project <title> the /p/ pages ship. */
 const SITE_TITLE = 'Raphael Murray-Browne';
+// Home's own title (index.astro) leads with the site name, Tremayah, so Google's
+// site-name check sees it on the home page (see LandingLayout's structured data).
+const HOME_TITLE = `Tremayah — ${SITE_TITLE}`;
 function setDocTitle(id: string | null): void {
   const name = id ? stage?.querySelector(`.writeup[data-for="${id}"] .writeup-title`)?.textContent?.trim() : '';
-  document.title = name ? `${name} — ${SITE_TITLE}` : SITE_TITLE;
+  document.title = name ? `${name} — ${SITE_TITLE}` : HOME_TITLE;
 }
 
 async function openView(id: string, origin: Point, coverSrc: string | null, instant = false): Promise<void> {
