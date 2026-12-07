@@ -15,18 +15,5 @@
       "Bash(rg:*)",
       "Bash(sips -g pixelWidth -g pixelHeight:*)"
     ]
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "npx prettier --write $CLAUDE_FILE_PATHS"
-          }
-        ]
-      }
-    ]
   }
 }
