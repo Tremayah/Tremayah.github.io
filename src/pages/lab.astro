@@ -5,28 +5,6 @@
     Self-contained: all experimental CSS/JS lives here, nothing leaks into the
     real site. Delete this file (src/pages/lab.astro) when you're done reviewing. */
 import '../styles/global.css';
-import { getCollection, render } from 'astro:content';
-
-/* ── design-sprint preview ────────────────────────────────────────────────
-   The Design Sprint write-up (src/content/projects/design-sprint.md) is NOT
-   live: it isn't in OPENABLE_IDS or Landing's moreWorks. This section shows
-   its thumbnail as it would sit in "more works" (after the three tiles already
-   there) and the opened page, both built from the real site classes. */
-const projects = await getCollection('projects');
-const sprint = projects.find((e) => e.id === 'design-sprint');
-const { Content: SprintBody } = await render(sprint);
-const tileOf = (id) => {
-  const e = projects.find((p) => p.id === id);
-  return {
-    id,
-    title: e.data.title,
-    cover: e.data.cover,
-    scope: e.data.scope ?? 'university',
-    stage: e.data.stage,
-    date: e.data.date?.split('-').reverse().join('.'),
-  };
-};
-const SPRINT_MORE = ['living-lamp', 'keycaps', 'table-tennis-bat', 'design-sprint'].map(tileOf);
 
 /* ── project-tag experiments ──────────────────────────────────────────────
    Mock landing tiles (image + caption band): project name left, a
@@ -103,76 +81,8 @@ const TAG_MINI = [
 <body class="lab">
   <header>
     <h1 class="lab-h1">LAB</h1>
-    <p class="lab-note">Unlisted — not linked from the site, just for you to test. Newest at the top: a preview of the Hiri Hut design sprint project page (its thumbnail and the opened write-up). Below that, options for a more obvious animations toggle (every one is clickable). Project-tag options, pixel effects and nav-box options are lower down. Delete <code>src/pages/lab.astro</code> when you're done.</p>
+    <p class="lab-note">Unlisted — not linked from the site, just for you to test. Newest at the top: options for a more obvious animations toggle (every one is clickable). Project-tag options, pixel effects and nav-box options are lower down. Delete <code>src/pages/lab.astro</code> when you're done.</p>
   </header>
-
-  <section class="lab-sec" id="sprint">
-    <h2 class="lab-h2">hiri hut (design sprint) — new project page (preview)</h2>
-    <p class="lab-note">Not live yet: the page exists in <code>src/content/projects/design-sprint.md</code> but isn't wired into the site. Below is its thumbnail as the fourth "more works" tile (it would start a new row under Living Lamp, Porcelain Keycaps and Table Tennis Bat), the blurb it shows on hover, and the opened page at full size. Scroll inside the red-ruled frame to read the page.</p>
-
-    <p class="navsub">thumbnail — in context, as the next "more works" tile</p>
-    <div class="more-grid sprint-more">
-      {SPRINT_MORE.map((t) => (
-        <div class={`more-tile more-tile--photo${t.id === 'design-sprint' ? ' sprint-new' : ''}`}>
-          <span class="tile-media">
-            <img class="tile-img" src={t.cover} alt="" loading="lazy" decoding="async" />
-            {t.date && <span class="tile-date">{t.date}</span>}
-          </span>
-          <span class="tile-name">
-            <span class="tile-title">{t.title}</span>
-            {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}
-            <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
-          </span>
-        </div>
-      ))}
-    </div>
-
-    <p class="navsub">hover blurb — what the description panel shows</p>
-    <p class="sprint-blurb">{sprint.data.description}</p>
-
-    <p class="navsub">the opened page — scroll inside the frame</p>
-    <div class="sprint-frame">
-      <article class="writeup" data-for="design-sprint">
-        <div class="writeup-bar" aria-hidden="true">
-          <span class="writeup-bar-track">
-            {Array.from({ length: 14 }).map(() => (
-              <span class="writeup-bar-item">Raphael Murray-Browne</span>
-            ))}
-          </span>
-        </div>
-        <div class="writeup-inner">
-          <div class="wrap-hero sprint-hero" aria-hidden="true">
-            <img class="wrap-hero-img" src={sprint.data.cover} alt="" />
-          </div>
-          <h2 class="writeup-title">{sprint.data.title}</h2>
-          <p class="project-desc">{sprint.data.description}</p>
-          <div class="project-body"><SprintBody /></div>
-        </div>
-      </article>
-    </div>
-
-    <style is:inline>
-      /* ── design-sprint preview (self-contained; delete with the section) ── */
-      /* Break out of the lab's own padding so the tiles and the page sit at
-         exactly the width they'd have on the real site. */
-      .sprint-more,
-      .sprint-frame { margin-left: calc(-1 * clamp(1rem, 4vw, 3rem)); margin-right: calc(-1 * clamp(1rem, 4vw, 3rem)); }
-      .sprint-more { margin-bottom: 0.4rem; }
-      .sprint-more .more-tile--photo { cursor: default; }
-      .sprint-more .sprint-new { outline: 2px dashed var(--highlight); outline-offset: 4px; }
-      .sprint-blurb { font-family: var(--nav-font); color: var(--fg); font-size: 0.95rem; max-width: 40ch; margin: 0 0 1.6rem; }
-      /* One real screen of the opened write-up, scrolling inside itself. */
-      .sprint-frame { position: relative; height: 100dvh; border-top: 1.5px solid var(--body-color); border-bottom: 1.5px solid var(--body-color); }
-      .sprint-frame .writeup { position: absolute; inset: 0; height: auto; z-index: 0; }
-      /* site.ts sizes the hero to the landing grid's top-left cell; same maths here. */
-      @media (min-width: 681px) {
-        .sprint-hero {
-          width: calc((100% - 2 * var(--grid-gap)) / 3);
-          height: calc((var(--stage-h) - 2 * var(--grid-pad) - var(--grid-gap)) / 2);
-        }
-      }
-    </style>
-  </section>
 
   <section class="lab-sec" id="animopts">
     <h2 class="lab-h2">animations toggle — more obvious options</h2>

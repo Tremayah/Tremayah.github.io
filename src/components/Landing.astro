@@ -72,7 +72,7 @@ const isUC = (id: string): boolean => UNDER_CONSTRUCTION.has(id);
 // tag on each caption; there's no separate "personal projects" view any more.
 // Reading order (top-left to bottom-right, continuing into "more works" below)
 // is: Sandwich Lamps, Smart Jewellery, Topography Table, Living Lamp, Porcelain
-// Keycaps, Table Tennis Bat, Trebuchet.
+// Keycaps, Table Tennis Bat, Hiri Hut (the design sprint), Trebuchet.
 const cells = [
   { kind: 'name' as const },
   { kind: 'photo' as const, ...data('exploration') },
@@ -89,6 +89,7 @@ const moreWorks = [
   { kind: 'photo' as const, ...data('living-lamp') },
   { kind: 'photo' as const, ...data('keycaps') },
   { kind: 'photo' as const, ...data('table-tennis-bat') },
+  { kind: 'photo' as const, ...data('design-sprint') },
   // Trebuchet belongs here and its tile is ready, but it's held back while the
   // write-up is still a skeleton of one-line briefs. Restore this line together
   // with its id in src/openable.ts:
