@@ -48,7 +48,7 @@ const SRC        = join(ROOT, 'src/content/projects');
 // Override with PLAIN_TEXT_DIR (e.g. to test into a temp folder without touching
 // the real Plain Text repo).
 const DEST       = process.env.PLAIN_TEXT_DIR
-  || '/Users/raphael/Documents/Personal Projects/Portfolio Website (git)/Plain Text';
+  || join(ROOT, '..', 'Portfolio Website (git)', 'Plain Text');   // beside this repo, in ~/Claude Habitat/Website
 const CACHE_FILE = join(DEST, '.export-times.json');
 const FLAG_FILE  = join(DEST, '_PENDING-EDITS.txt');
 const README     = join(DEST, '_read-me-first.txt');

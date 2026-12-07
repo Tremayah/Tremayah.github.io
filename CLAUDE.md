@@ -1,5 +1,12 @@
 # Project notes for Claude
 
+## Where things are (since 27 Nov 2026)
+
+- This repo lives at `~/Claude Habitat/Website/portfolio`, outside iCloud. Raphael's plain-text pages, landing-page
+  images and webpage PDFs sit beside it in `~/Claude Habitat/Website/Portfolio Website (git)/` (the Plain Text mirror
+  below is its `Plain Text/` folder). Never move either into Desktop or Documents, and never use a `.nosync` rename.
+- `~/Claude Habitat/_INDEX.md` maps the rest of Claude's projects.
+
 Raphael Murray-Browne's portfolio. Astro static site → GitHub Pages.
 
 ## Addresses (important — read this)
