@@ -57,6 +57,9 @@ The files that matter:
 - **Tags.** Every project caption carries a chip on its right — blue **university** / orange
   **personal**, from the `scope` frontmatter field (defaults to university). Both kinds share
   the one landing page; there is no separate personal-projects view.
+  Two optional chips sit left of it: `stage` (concept / prototype / product), then `format`, how the
+  project was run (so far only green **design sprint**, on Hiri Hut). New values go in the enum in
+  `src/content.config.ts` and need a colour in `global.css`; restart the dev server to see them.
 - **Hover** anything carrying a `data-desc` → its blurb shows in the nav description panel (no
   typing animation), and the panel empties again when the pointer leaves. A blurb may carry a
   blank line (`\n\n`) to break itself in two; the animations toggle's blurb names its own

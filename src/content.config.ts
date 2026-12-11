@@ -17,6 +17,10 @@ const projects = defineCollection({
     // shown to the left of the scope one. Optional — omit it (e.g. the Essays
     // text tile) and no stage chip is rendered.
     stage: z.enum(['concept', 'prototype', 'product']).optional(),
+    // How the project was run, when that's worth saying (a design sprint).
+    // Drives a THIRD caption-band chip, left of the stage one. Optional — most
+    // projects omit it and get no such chip.
+    format: z.enum(['design sprint']).optional(),
     order: z.number().optional().default(99),
     // The month the project was finished ("YYYY-MM"), shown in the corner of
     // its landing / more-works thumbnail as MM.YYYY. Optional — omit it and no

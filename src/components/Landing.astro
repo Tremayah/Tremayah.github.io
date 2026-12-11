@@ -52,6 +52,9 @@ const data = (id: string) => {
     // The second chip, left of the scope one: how far the project got
     // (concept / prototype / product). Optional — undefined renders no chip.
     stage: e?.data.stage,
+    // The third chip, left of the stage one: how the project was run (so far
+    // just "design sprint"). Optional — undefined renders no chip.
+    format: e?.data.format,
     // When it was finished, as MM.YYYY for the thumbnail's corner (from the
     // frontmatter's "YYYY-MM"). Optional — undefined renders no date.
     date: e?.data.date?.split('-').reverse().join('.'),
@@ -311,6 +314,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
               </span>
               <span class="tile-name">
                 <span class="tile-title">{t.title}</span>
+                {t.format && <span class="tile-tag" data-format={t.format}>{t.format}</span>}
                 {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}
                 <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
               </span>
@@ -409,6 +413,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
         </span>
         <span class="tile-name">
           <span class="tile-title">{t.title}</span>
+          {t.format && <span class="tile-tag" data-format={t.format}>{t.format}</span>}
           {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}
           <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
         </span>

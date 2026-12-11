@@ -6,6 +6,7 @@ date: "2026-11"
 category: "Product Design"
 tags: ["Leadership", "Teamwork", "3D Modelling", "AI Rendering"]
 stage: "concept"
+format: "design sprint"
 order: 10
 cover: "/images/design-sprint/hut-front.jpg"
 ---
