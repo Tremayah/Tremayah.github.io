@@ -53,11 +53,10 @@ const TITLE = 'Raphy’s Christmas list';
   </a>
 
   <main class="xmas-page">
-    {/* The site's copy of the render, retimed to 5% speed (800ms a frame, was
-        40). A GIF can't be paused, so reduced motion gets a single frame. */}
+    {/* A GIF can't be paused, so reduced motion gets a single frame of it. */}
     <picture class="xmas-cat">
       <source media="(prefers-reduced-motion: reduce)" srcset="/images/christmas/cat-still.png" />
-      <img src="/images/christmas/cat-oiia-spin.gif" width="520" height="520" alt="A low-poly tabby cat in a Santa hat, slowly spinning" />
+      <img src="/images/christmas/cat-pickup-spin.gif" width="520" height="520" alt="A low-poly tabby cat in a Santa hat, slowly spinning" />
     </picture>
 
     <div class="xmas-main">
@@ -349,7 +348,7 @@ const TITLE = 'Raphy’s Christmas list';
       width: 100%;
       height: auto;
       /* the render has clear space around the cat; pull its hat up to the title */
-      margin-top: -8%;
+      margin-top: -13%;
     }
     .xmas-main {
       position: relative; /* holds the fizzle */

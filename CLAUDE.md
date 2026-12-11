@@ -123,8 +123,8 @@ plan, in Raphael's Google account. `firebase/christmas.rules.json` is our copy o
 nothing until it's pasted into the console's Rules tab. The item ids appear in both files, so adding an item means
 updating the rules too. **Raphael mustn't see the marks**: nothing is fetched until "I am not Raphy" is pressed, so
 don't press it, read the live database, or repeat what's in it to him unless he asks. To test, run the dev server with
-`PUBLIC_CHRISTMAS_DB` pointed at a stand-in, never at the real one. The cat GIF is his render retimed to 5% speed (800ms
-a frame); the original is in `~/Documents/Personal Projects/Low Poly Cat/Renders/`.
+`PUBLIC_CHRISTMAS_DB` pointed at a stand-in, never at the real one. The cat GIF is his own render, copied
+as is from `~/Documents/Personal Projects/Low Poly Cat/Renders/`; `cat-still.png` is one frame of it.
 
 ## Gotchas
 
