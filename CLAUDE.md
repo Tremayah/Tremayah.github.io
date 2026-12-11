@@ -114,6 +114,18 @@ committing no longer touches the Plain Text folder, and nothing there is kept in
 site. Don't run the export or fold `.txt` edits into the `.md` unless he asks. The script and
 the folder are left as they were, and renaming the hook back to `pre-commit` reconnects it.
 
+## The Christmas list (`/christmas/`, unlisted)
+
+`src/pages/christmas.astro`, self-contained like `/cv-design`: noindex, linked from nowhere, not in the sitemap.
+The list is plain HTML; the cross-offs and notes are shared between visitors, in a Firebase Realtime Database
+(the only thing on the site that stores anything; plain REST + EventSource, no SDK): project `tremayah-christmas`, free
+plan, in Raphael's Google account. `firebase/christmas.rules.json` is our copy of its published rules; changing it does
+nothing until it's pasted into the console's Rules tab. The item ids appear in both files, so adding an item means
+updating the rules too. **Raphael mustn't see the marks**: nothing is fetched until "I am not Raphy" is pressed, so
+don't press it, read the live database, or repeat what's in it to him unless he asks. To test, run the dev server with
+`PUBLIC_CHRISTMAS_DB` pointed at a stand-in, never at the real one. The cat GIF is his render retimed to 5% speed (800ms
+a frame); the original is in `~/Documents/Personal Projects/Low Poly Cat/Renders/`.
+
 ## Gotchas
 
 - **GitHub Pages source must be "GitHub Actions"**, not "Deploy from a branch" — otherwise

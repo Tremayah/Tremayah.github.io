@@ -1,0 +1,506 @@
+---
+/*  /christmas — UNLISTED: Raphy's Christmas list. Not linked from the site, not
+    in the sitemap, noindex; family get sent the address.
+
+    The list itself is plain HTML. Who has crossed off what, and the notes, are
+    shared between everyone who opens the page: they live in a Firebase Realtime
+    Database (the only part of tremayah.com that stores anything), whose rules
+    are kept in firebase/christmas.rules.json. None of it is even fetched until
+    "I am not Raphy" is pressed, so the page can't spoil anything by accident,
+    and a reload hides it again.
+
+    Self-contained: all its CSS and JS is here. To retire it, delete this file,
+    public/images/christmas/ and firebase/. */
+import '../styles/global.css';
+
+// Raphael's own words. `detail` is the bracketed part, set smaller underneath.
+// The ids are the database keys (and are listed in the rules), so rewording an
+// item is safe but changing its id orphans its marks.
+const LIST: { id: string; name: string; detail?: string }[] = [
+  { id: 'funky', name: 'An unusual, funky item or object.' },
+  { id: '2never', name: 'Something from 2never', detail: '(only if the focus and HD cards come back in stock)' },
+  { id: 'poivre-23', name: 'Poivre 23 from Le Labo', detail: '(shop in London)' },
+  { id: 'incense', name: 'Incense', detail: '(dad? :P )' },
+  { id: 'leather', name: 'Something nice made of leather' },
+  { id: 'lunchbox', name: 'A nice lunchbox', detail: '(preferably metal)' },
+  { id: 'bottle', name: 'Leakproof water bottle that can hold tea' },
+  { id: 'anything-else', name: 'Anything else you think I would like.' },
+];
+const TITLE = 'Raphy’s Christmas list';
+---
+
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#fafafa" />
+  <meta name="color-scheme" content="only light" />
+  <title>{TITLE}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.ico" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://use.typekit.net" />
+  <link rel="preconnect" href="https://use.typekit.net" crossorigin />
+  <link rel="stylesheet" href="https://use.typekit.net/var1bvf.css" />
+</head>
+<body class="landing-page xmas">
+  <a class="writeup-bar" href="/" aria-label="Back to home">
+    <span class="writeup-bar-track" aria-hidden="true">
+      {Array.from({ length: 14 }).map(() => <span class="writeup-bar-item">Raphael Murray-Browne</span>)}
+    </span>
+  </a>
+
+  <main class="xmas-page">
+    {/* The site's copy of the render, retimed to 5% speed (800ms a frame, was
+        40). A GIF can't be paused, so reduced motion gets a single frame. */}
+    <picture class="xmas-cat">
+      <source media="(prefers-reduced-motion: reduce)" srcset="/images/christmas/cat-still.png" />
+      <img src="/images/christmas/cat-oiia-spin.gif" width="520" height="520" alt="A low-poly tabby cat in a Santa hat, slowly spinning" />
+    </picture>
+
+    <div class="xmas-main">
+      <h1 class="writeup-title xmas-title">{TITLE}</h1>
+
+      <div class="xmas-gate" data-gate>
+        <button class="xmas-gate-btn" type="button" data-not-raphy data-state="idle">
+          <span class="xmas-gate-label">I am not Raphy</span>
+          <span class="contact-submit-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </button>
+        <p class="xmas-hint">Press this to cross things off and leave notes.</p>
+      </div>
+
+      <div class="xmas-gate" data-who hidden>
+        <input class="xmas-input" type="text" data-name maxlength="40" autocomplete="given-name" placeholder="Your name (optional)" aria-label="Your name (optional)" />
+        <p class="xmas-hint">Goes next to anything you cross off or write. Everyone except Raphy sees the same list.</p>
+      </div>
+
+      <p class="xmas-status" role="status" data-status></p>
+
+      <ul class="xmas-list" data-list>
+        {LIST.map((item) => (
+          <li class="xmas-item" data-item={item.id}>
+            <div class="xmas-row">
+              <p class="xmas-what">
+                <span class="xmas-name" data-item-name>{item.name}</span>
+                {item.detail && <small class="xmas-detail">{item.detail}</small>}
+              </p>
+              <div class="xmas-actions" data-secret hidden>
+                <button class="xmas-btn" type="button" data-cross>cross off</button>
+                <button class="xmas-btn" type="button" data-add-note aria-expanded="false" aria-label={`add note: ${item.name}`}>add note</button>
+              </div>
+            </div>
+            <div class="xmas-marks" data-secret hidden>
+              <p class="xmas-crossed" data-crossed hidden></p>
+              <ul class="xmas-notes" data-notes></ul>
+              <form class="xmas-form" data-note-form hidden>
+                <input class="xmas-input" type="text" name="text" maxlength="300" required autocomplete="off" placeholder="Note" aria-label={`Note: ${item.name}`} />
+                <button class="xmas-btn xmas-btn--solid" type="submit">add</button>
+              </form>
+              <p class="xmas-oops" role="alert" data-oops></p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </main>
+
+  <script>
+    import '../scripts/background.ts';
+
+    // The Firebase Realtime Database holding the marks (project
+    // "tremayah-christmas", in Raphael's Google account). This address is meant
+    // to be public: what anyone may read or write is decided by the database's
+    // rules, not by keeping it secret. (The env variable points a dev server at
+    // a stand-in.)
+    const DB = import.meta.env.PUBLIC_CHRISTMAS_DB
+      ?? 'https://tremayah-christmas-default-rtdb.europe-west1.firebasedatabase.app';
+    const ROOT = `${DB}/christmas-2026`;
+
+    type Note = { text: string; by: string };
+    type Marks = { crossed?: string; notes?: Record<string, Note> }; // crossed = by whom ('' if unsaid)
+
+    const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document): T => root.querySelector<T>(sel)!;
+    const items = [...document.querySelectorAll<HTMLElement>('[data-item]')];
+    const gateBtn = $<HTMLButtonElement>('[data-not-raphy]');
+    const nameInput = $<HTMLInputElement>('[data-name]');
+    const status = $('[data-status]');
+
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.documentElement.classList.toggle('reduce-motion', reduced);
+
+    // Remembered on this device: your name, and which notes you wrote (those
+    // get a remove button). Private windows may refuse storage; that's fine.
+    const recall = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
+    const remember = (key: string, value: string): void => { try { localStorage.setItem(key, value); } catch { /* fine */ } };
+    const myNotes = new Set(recall('xmas-my-notes').split(',').filter(Boolean));
+    nameInput.value = recall('xmas-name');
+    nameInput.addEventListener('input', () => remember('xmas-name', nameInput.value.trim()));
+
+    /* ── Shared marks ──────────────────────────────────────────────────────
+       Firebase's plain web API, no SDK: an EventSource that streams every
+       change as it happens, and one small request per mark made. */
+    let marks: Record<string, Marks> = {};
+
+    function put(path: string, data: unknown): void {
+      const keys = path.split('/').filter(Boolean);
+      const last = keys.pop();
+      if (!last) { marks = (data as typeof marks | null) ?? {}; return; }
+      let at = marks as Record<string, any>;
+      for (const k of keys) at = at[k] ??= {};
+      if (data === null) delete at[last];
+      else at[last] = data;
+    }
+
+    async function save(method: 'PUT' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<any> {
+      const res = await fetch(`${ROOT}/${path}.json`, { method, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error(`${method} ${path}: ${res.status}`);
+      return res.json();
+    }
+
+    function listen(onReady: () => void, onFail: () => void): void {
+      let ready = false;
+      const change = (each: (path: string, data: any) => void) => (e: MessageEvent): void => {
+        const { path, data } = JSON.parse(e.data);
+        each(path, data);
+        status.textContent = '';
+        render();
+        if (!ready) { ready = true; onReady(); }
+      };
+      const connect = (): void => {
+        const source = new EventSource(`${ROOT}.json`);
+        source.addEventListener('put', change(put));
+        source.addEventListener('patch', change((path, data) => {
+          for (const [k, v] of Object.entries(data)) put(`${path}/${k}`, v);
+        }));
+        source.onerror = () => {
+          if (!ready) { source.close(); onFail(); return; }
+          // Dropped mid-visit. The browser redials a lost line by itself but
+          // gives up for good on an error reply, so that case is redialled
+          // here. Either way Firebase then resends everything, which clears this.
+          status.textContent = 'Lost the connection. Trying to get it back…';
+          if (source.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+        };
+      };
+      connect();
+    }
+
+    /* ── Drawing them ──────────────────────────────────────────────────────
+       Everything visitors type goes in as textContent, never as HTML. */
+    const el = (tag: string, className: string, text: string): HTMLElement =>
+      Object.assign(document.createElement(tag), { className, textContent: text });
+
+    function render(): void {
+      for (const li of items) {
+        const { crossed, notes = {} } = marks[li.dataset.item!] ?? {};
+        const isCrossed = crossed !== undefined;
+        li.classList.toggle('is-crossed', isCrossed);
+
+        const cross = $('[data-cross]', li);
+        cross.textContent = isCrossed ? 'put back' : 'cross off';
+        cross.setAttribute('aria-label', `${cross.textContent}: ${$('[data-item-name]', li).textContent}`);
+
+        const tag = $('[data-crossed]', li);
+        tag.hidden = !isCrossed;
+        tag.textContent = crossed ? `crossed off by ${crossed}` : 'crossed off';
+
+        // Firebase's note ids sort in the order they were written.
+        $('[data-notes]', li).replaceChildren(...Object.keys(notes).sort().map((id) => {
+          const row = el('li', 'xmas-note', '');
+          if (notes[id].by) row.append(el('span', 'xmas-note-by', notes[id].by), ' ');
+          row.append(el('span', '', notes[id].text));
+          if (myNotes.has(id)) {
+            const remove = el('button', 'xmas-note-remove', 'remove') as HTMLButtonElement;
+            remove.type = 'button';
+            remove.dataset.removeNote = id;
+            row.append(' ', remove);
+          }
+          return row;
+        }));
+      }
+    }
+
+    /* ── Making them ───────────────────────────────────────────────────── */
+    async function attempt(li: HTMLElement, button: HTMLButtonElement, work: () => Promise<void>): Promise<void> {
+      const oops = $('[data-oops]', li);
+      oops.textContent = '';
+      button.disabled = true;
+      try {
+        await work();
+        render();
+      } catch {
+        oops.textContent = 'That didn’t save. Try again?';
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    for (const li of items) {
+      const id = li.dataset.item!;
+      const form = $<HTMLFormElement>('[data-note-form]', li);
+      const addNote = $<HTMLButtonElement>('[data-add-note]', li);
+      const text = $<HTMLInputElement>('input', form);
+      const showForm = (show: boolean): void => {
+        form.hidden = !show;
+        addNote.setAttribute('aria-expanded', String(show));
+        (show ? text : addNote).focus();
+      };
+
+      li.addEventListener('click', (e) => {
+        const button = (e.target as Element).closest('button');
+        if (!button) return;
+        if (button.matches('[data-add-note]')) {
+          showForm(form.hidden);
+        } else if (button.matches('[data-cross]')) {
+          const by = li.classList.contains('is-crossed') ? null : nameInput.value.trim();
+          attempt(li, button, async () => {
+            await (by === null ? save('DELETE', `${id}/crossed`) : save('PUT', `${id}/crossed`, by));
+            put(`${id}/crossed`, by);
+          });
+        } else if (button.dataset.removeNote) {
+          const path = `${id}/notes/${button.dataset.removeNote}`;
+          attempt(li, button, async () => {
+            await save('DELETE', path);
+            put(path, null);
+          });
+        }
+      });
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const note: Note = { text: text.value.trim(), by: nameInput.value.trim() };
+        if (!note.text) return;
+        attempt(li, $<HTMLButtonElement>('button', form), async () => {
+          const { name: noteId } = await save('POST', `${id}/notes`, note); // Firebase calls the new id "name"
+          myNotes.add(noteId);
+          remember('xmas-my-notes', [...myNotes].join(','));
+          put(`${id}/notes/${noteId}`, note);
+          text.value = '';
+          showForm(false);
+        });
+      });
+    }
+
+    /* ── "I am not Raphy" ──────────────────────────────────────────────────
+       The site's pixel fizzle (see pixelate() in site.ts): cells snap in over
+       the list, the marks appear underneath, cells snap out. Instant on phones
+       and with reduced motion, like everywhere else. */
+    async function fizzle(host: HTMLElement, swap: () => void): Promise<void> {
+      if (reduced || matchMedia('(max-width: 680px)').matches) { swap(); return; }
+      const PX = 22, BUCKETS = 18, STAGGER = 220;
+      const cols = Math.round(host.clientWidth / PX), rows = Math.round(host.clientHeight / PX);
+      const overlay = el('div', 'pixel-overlay', '');
+      overlay.style.gridTemplate = `repeat(${rows}, 1fr) / repeat(${cols}, 1fr)`;
+      const cells = Array.from({ length: cols * rows }, () => el('div', 'pixel-cell', ''));
+      overlay.append(...cells);
+      host.append(overlay);
+      const wave = (opacity: string): Promise<void> => new Promise((done) => {
+        for (const c of cells) {
+          const wait = Math.floor(Math.random() * BUCKETS) * (STAGGER / BUCKETS);
+          setTimeout(() => { c.style.opacity = opacity; }, wait);
+        }
+        setTimeout(done, STAGGER + 40);
+      });
+      await wave('1');
+      swap();
+      await wave('0');
+      overlay.remove();
+    }
+
+    gateBtn.addEventListener('click', () => {
+      if (gateBtn.dataset.state === 'working') return;
+      const fail = (): void => {
+        gateBtn.dataset.state = 'idle';
+        status.textContent = 'Can’t reach the shared list right now. Try again in a bit?';
+      };
+      gateBtn.dataset.state = 'working';
+      status.textContent = '';
+      listen(() => fizzle($('.xmas-main'), () => {
+        $('[data-gate]').hidden = true;
+        $('[data-who]').hidden = false;
+        document.querySelectorAll<HTMLElement>('[data-secret]').forEach((s) => { s.hidden = false; });
+        nameInput.focus({ preventScroll: true });
+      }), fail);
+    });
+  </script>
+
+  <style is:global>
+    /* Raphy's words are the site red; everyone else's marks are the site blue. */
+    .xmas [hidden] { display: none !important; }
+    .xmas .writeup-bar { text-decoration: none; }
+    .xmas button, .xmas input { border-radius: 0; }
+
+    /* The landing grid's three columns: the cat takes the first (where an open
+       project's hero sits) and stays put while the list scrolls past it. */
+    .xmas-page {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      column-gap: var(--grid-gap);
+      align-items: start;
+      padding: calc(var(--grid-pad) * 1.5) var(--grid-pad) calc(var(--grid-pad) * 4);
+    }
+    .xmas-cat {
+      position: sticky;
+      top: calc(var(--marquee-h) + var(--grid-pad));
+    }
+    .xmas-cat img {
+      display: block;
+      width: 100%;
+      height: auto;
+      /* the render has clear space around the cat; pull its hat up to the title */
+      margin-top: -8%;
+    }
+    .xmas-main {
+      position: relative; /* holds the fizzle */
+      grid-column: 2 / -1;
+    }
+    .xmas-title {
+      font-size: clamp(2.4rem, 6.1vw, 8.5rem); /* “Christmas list” just fits its two columns */
+      line-height: 0.92;
+      letter-spacing: -0.04em;
+      margin: -0.06em 0 0.3em -0.04em;
+      text-wrap: balance;
+    }
+
+    .xmas-gate {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem 1rem;
+    }
+    .xmas-gate-btn {
+      flex: none;
+      display: inline-grid;
+      place-items: center;
+      border: none;
+      background: var(--body-color);
+      color: #fff;
+      font-family: var(--nav-font);
+      font-weight: 700;
+      font-size: clamp(1.05rem, 1.7vw, 1.5rem);
+      line-height: 1;
+      padding: 0.65em 0.9em;
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+    }
+    .xmas-gate-btn:hover,
+    .xmas-gate-btn:focus-visible,
+    .xmas-gate-btn[data-state='working'] { background: var(--highlight); outline: none; }
+    /* label and dots share one cell, so the button keeps its size while it works */
+    .xmas-gate-btn > * { grid-area: 1 / 1; }
+    .xmas-gate-btn[data-state='working'] .xmas-gate-label { visibility: hidden; }
+    .xmas-gate-btn[data-state='working'] .contact-submit-dots { display: inline-flex; }
+
+    .xmas-hint,
+    .xmas-status,
+    .xmas-oops {
+      font-family: var(--body-font);
+      font-size: clamp(0.85rem, 1.1vw, 1rem);
+      line-height: 1.4;
+      color: var(--fg);
+    }
+    .xmas-status:not(:empty) { margin-top: 0.8rem; }
+    .xmas-status, .xmas-oops { color: var(--highlight); font-weight: 700; }
+
+    .xmas-input {
+      flex: 1 1 14rem;
+      min-width: 0;
+      border: 1.5px solid var(--body-color);
+      background: transparent;
+      font-family: var(--body-font);
+      font-size: 1rem; /* under 16px, iPhones zoom in on the box */
+      line-height: 1.2;
+      color: var(--fg);
+      padding: 0.55em 0.65em;
+      transition: border-color 0.18s ease;
+    }
+    .xmas-input::placeholder { color: var(--body-color); opacity: 0.7; }
+    .xmas-input:focus { outline: none; border-color: var(--highlight); }
+    [data-who] .xmas-input { flex: 0 1 16rem; }
+    [data-who] .xmas-hint { flex: 1 1 0; }
+
+    .xmas-list { list-style: none; margin-top: clamp(1.4rem, 2.6vw, 2.4rem); border-top: 1.5px solid var(--body-color); }
+    .xmas-item { border-bottom: 1.5px solid var(--body-color); padding: clamp(0.9rem, 1.5vw, 1.35rem) 0; }
+    .xmas-row { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem 1.5rem; }
+    .xmas-what { font-family: var(--body-font); color: var(--body-color); text-wrap: pretty; }
+    .xmas-name { font-size: clamp(1.25rem, 2.1vw, 1.9rem); line-height: 1.25; letter-spacing: -0.01em; }
+    .xmas-detail { display: block; font-size: clamp(0.95rem, 1.35vw, 1.2rem); line-height: 1.4; margin-top: 0.15em; }
+
+    /* The crossing-out: drawn along the words in jerky pixel steps, line by line
+       when the name wraps. */
+    .xmas-name {
+      background: linear-gradient(var(--highlight), var(--highlight)) no-repeat 0 58% / 0 4px;
+      transition: background-size 0.3s steps(9);
+    }
+    .is-crossed .xmas-name { background-size: 100% 4px; }
+
+    .xmas-actions { flex: none; display: flex; gap: 0.5rem; }
+    .xmas-btn {
+      border: none;
+      box-shadow: inset 0 0 0 1.5px var(--body-color);
+      background: var(--bg);
+      color: var(--body-color);
+      font-family: var(--nav-font);
+      font-weight: 700;
+      font-size: clamp(0.85rem, 1.1vw, 1rem);
+      line-height: 1;
+      text-transform: lowercase;
+      white-space: nowrap;
+      padding: 0.7em 0.8em;
+      cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+    .xmas-btn--solid,
+    .xmas-btn:hover,
+    .xmas-btn:focus-visible { background: var(--body-color); color: #fff; outline: none; }
+    .xmas-btn--solid:hover,
+    .xmas-btn--solid:focus-visible { background: var(--highlight); box-shadow: none; }
+    .xmas-btn:disabled { opacity: 0.5; cursor: default; }
+    .xmas-btn[data-cross] { min-width: 6.6em; } /* "cross off" and "put back" are the same width */
+
+    .xmas-marks { font-family: var(--body-font); color: var(--highlight); }
+    .xmas-crossed {
+      display: inline-block;
+      margin-top: 0.7rem;
+      background: var(--highlight);
+      color: #fff;
+      font-family: var(--nav-font);
+      font-weight: 700;
+      font-size: clamp(0.75rem, 0.95vw, 0.85rem);
+      line-height: 1.4;
+      padding: 0.3em 0.6em;
+      overflow-wrap: anywhere;
+    }
+    .xmas-notes { list-style: none; }
+    .xmas-note { margin-top: 0.6rem; font-size: clamp(1rem, 1.3vw, 1.15rem); line-height: 1.4; overflow-wrap: anywhere; }
+    .xmas-note-by { font-weight: 700; }
+    .xmas-note-by::after { content: ':'; }
+    .xmas-note-remove {
+      border: none;
+      background: none;
+      color: var(--fg);
+      font-family: var(--nav-font);
+      font-size: 0.8em;
+      text-decoration: underline;
+      padding: 0.3em;
+      cursor: pointer;
+    }
+    .xmas-note-remove:hover, .xmas-note-remove:focus-visible { color: var(--body-color); }
+    .xmas-form { display: flex; gap: 0.5rem; margin-top: 0.8rem; }
+    .xmas-oops:not(:empty) { margin-top: 0.6rem; }
+
+    @media (max-width: 680px) {
+      .xmas-page { display: block; padding-top: 0; }
+      .xmas-cat { position: static; display: block; width: min(78vw, 20rem); margin: 0 auto; }
+      .xmas-cat img { margin: 0; }
+      .xmas-title { font-size: min(14.4vw, 5.5rem); } /* “Christmas” just fits */
+      .xmas-gate { flex-direction: column; align-items: stretch; }
+      [data-who] .xmas-input, [data-who] .xmas-hint { flex: none; }
+      .xmas-gate-btn { font-size: 1.25rem; padding: 0.8em; }
+      .xmas-row { flex-direction: column; align-items: stretch; }
+      .xmas-btn { min-height: 2.75rem; }
+      .xmas-actions > .xmas-btn { flex: 1; }
+    }
+  </style>
+</body>
+</html>

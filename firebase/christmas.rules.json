@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "christmas-2026": {
+      ".read": true,
+      "$item": {
+        "crossed": {
+          ".write": "$item.matches(/^(funky|2never|poivre-23|incense|leather|lunchbox|bottle|anything-else)$/) && (!data.exists() || !newData.exists())",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "notes": {
+          "$note": {
+            ".write": "$item.matches(/^(funky|2never|poivre-23|incense|leather|lunchbox|bottle|anything-else)$/) && (!data.exists() || !newData.exists())",
+            ".validate": "newData.hasChildren(['text', 'by'])",
+            "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 300" },
+            "by": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    }
+  }
+}
