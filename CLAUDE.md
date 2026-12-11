@@ -7,7 +7,8 @@
   below is its `Plain Text/` folder). Never move either into Desktop or Documents, and never use a `.nosync` rename.
 - `~/Claude Habitat/_INDEX.md` maps the rest of Claude's projects.
 
-Raphael Murray-Browne's portfolio. Astro static site → GitHub Pages.
+Raphael Murray-Browne's portfolio. Astro static site → GitHub Pages. (One unlisted page also uses a small database: see
+The Christmas list.)
 
 ## Addresses (important — read this)
 
@@ -116,15 +117,40 @@ the folder are left as they were, and renaming the hook back to `pre-commit` rec
 
 ## The Christmas list (`/christmas/`, unlisted)
 
-`src/pages/christmas.astro`, self-contained like `/cv-design`: noindex, linked from nowhere, not in the sitemap.
-The list is plain HTML; the cross-offs and notes are shared between visitors, in a Firebase Realtime Database
-(the only thing on the site that stores anything; plain REST + EventSource, no SDK): project `tremayah-christmas`, free
-plan, in Raphael's Google account. `firebase/christmas.rules.json` is our copy of its published rules; changing it does
-nothing until it's pasted into the console's Rules tab. The item ids appear in both files, so adding an item means
-updating the rules too. **Raphael mustn't see the marks**: nothing is fetched until "I am not Raphy" is pressed, so
-don't press it, read the live database, or repeat what's in it to him unless he asks. To test, run the dev server with
-`PUBLIC_CHRISTMAS_DB` pointed at a stand-in, never at the real one. The cat GIF is his own render, copied
-as is from `~/Documents/Personal Projects/Low Poly Cat/Renders/`; `cat-still.png` is one frame of it.
+Live since 11 Dec 2026. `src/pages/christmas.astro` is self-contained like `/cv-design`: noindex, linked from nowhere,
+not in the sitemap. Keep its address out of the README, which is the public repo's front page.
+
+**Raphael mustn't see the marks** (who has crossed off or written what). Nothing is fetched until "I am not Raphy" is
+pressed, so on the live page don't press it. Don't read the live database, open the console's **Data** tab, or repeat
+what's in it to him, unless he asks.
+
+- **The page.** The list is plain HTML, from the `LIST` array at the top of the file, in Raphael's own words. The
+  cross-offs and notes are the only thing on tremayah.com that visitors can save. Raphael's words are red, theirs blue.
+- **The database.** A Firebase Realtime Database in Belgium: project `tremayah-christmas`, free plan, in Raphael's
+  Google account. No SDK: an `EventSource` streams every change, and each mark is one `fetch`. Its address is in the
+  page on purpose; the rules are what protect it, not secrecy.
+- **What's stored.** `christmas-2026/<item id>/crossed` is the name of whoever crossed it off (`""` if they didn't say).
+  `christmas-2026/<item id>/notes/<id Firebase makes>` is `{ text, by }`. Nothing else is accepted.
+- **The rules.** `firebase/christmas.rules.json` is our copy; editing it does nothing until it's pasted into the console's
+  **Rules** tab and published. Marks can be added or removed, never overwritten, and only for the listed item ids. Names
+  stop at 40 characters, notes at 300. There are no logins, so anyone with the link can put an item back.
+- **The cat.** Raphael's own render, copied as is from `~/Documents/Personal Projects/Low Poly Cat/Renders/`.
+  `cat-still.png` is one frame of it, shown to people with reduced motion on.
+
+**Adding an item**, in this order, so it's never on the page before the database will take it:
+
+1. Add it to `LIST` with a new id. Never change an existing id: it's the database key, so its marks would be lost.
+2. Add the id to both `.write` lines in `firebase/christmas.rules.json`, then publish those rules in the console.
+3. Before the page goes live, check that id alone: `PUT` a name to `<database>/christmas-2026/<id>/crossed.json`, then
+   `DELETE` it (200 both times; 401 means the rules don't have the id).
+4. Push the page to `main`. Browsers keep the old page for up to 10 minutes, so an old copy isn't a failed deploy.
+
+**Testing anything else** goes against a stand-in, never the real list: `PUBLIC_CHRISTMAS_DB=http://localhost:<port> npm
+run dev`. There isn't one in the repo; it's a throwaway Node server answering `GET` (including the event stream), `PUT`,
+`POST` and `DELETE` the way Firebase does.
+
+**Reusing or retiring it.** For another year, change `christmas-2026` in both the page (`ROOT`) and the rules. To retire
+it, delete the page, `public/images/christmas/` and `firebase/`; Raphael deletes the Firebase project himself.
 
 ## Gotchas
 

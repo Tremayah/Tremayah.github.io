@@ -109,6 +109,17 @@ the status display** (`initContactForm` in `site.ts`): red "send" → blue worki
 > `CONTACT_EMAIL` the very first time the form is submitted. Until someone clicks that link,
 > messages won't be delivered — so send one test message and confirm it once after going live.
 
+### Unlisted pages and the database
+
+A few pages are deliberately linked from nowhere, marked `noindex` and left out of the sitemap. Each keeps its
+own CSS and JS in its one `.astro` file, so nothing in the main site depends on them.
+
+One of them lets visitors save things that everyone else can see. The site itself is static and can't store anything,
+so that page talks to a **Firebase Realtime Database** straight from the browser, with no server of ours and no SDK. Its
+access rules are kept in `firebase/`, but that's only a copy: a change takes effect when it's published in the Firebase
+console. Pushing to `main` deploys the page, **not** the rules. The details, and how to test without touching the real
+data, are in `CLAUDE.md`.
+
 ## Commands
 
 | Command           | Action                               |
