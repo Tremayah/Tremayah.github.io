@@ -1696,24 +1696,31 @@ html.reduce-motion .carousel-track { transition: none; }
    every surface that shows --bg (it adds .bg-surface to them, and .bg-texture
    to <html>). --tex / --tex-size / --tex-top describe the drawn stretch of
    page; --tx / --ty are each surface's own offset on its page, so the texture
-   lines up across surfaces and scrolls with the content.
+   lines up across surfaces and scrolls with the content. --tex-was and its
+   pair are the texture before that, painted underneath: if the browser isn't
+   ready to paint the new one yet, the old one shows instead of a blank flash.
    Without the script (or WebGL) none of this applies and --bg stays flat.
    The !importants are deliberate: this layer has to sit over every surface's
    own `background: var(--bg)` shorthand, whatever its specificity.
-   All five are set on each surface itself and don't inherit. --tex changes 16
+   They're all set on each surface itself and don't inherit. --tex changes 16
    times a second; set once on <html> and inherited, every step restyled the
    whole page, which held up frames enough to make the home bar's scrolling
    name stutter. This way a step only restyles the ~20 surfaces. */
 @property --tex { syntax: '*'; inherits: false; }
 @property --tex-size { syntax: '*'; inherits: false; }
 @property --tex-top { syntax: '<number>'; inherits: false; initial-value: 0; }
+@property --tex-was { syntax: '*'; inherits: false; }
+@property --tex-was-size { syntax: '*'; inherits: false; }
+@property --tex-was-top { syntax: '<number>'; inherits: false; initial-value: 0; }
 @property --tx { syntax: '<number>'; inherits: false; initial-value: 0; }
 @property --ty { syntax: '<number>'; inherits: false; initial-value: 0; }
 .bg-surface {
-  background-image: var(--tex, none) !important;
-  background-size: var(--tex-size, auto) !important;
+  background-image: var(--tex, none), var(--tex-was, none) !important;
+  background-size: var(--tex-size, auto), var(--tex-was-size, auto) !important;
   background-repeat: no-repeat !important;
-  background-position: calc(var(--tx) * -1px) calc((var(--tex-top, 0) - var(--ty)) * 1px) !important;
+  background-position:
+    calc(var(--tx) * -1px) calc((var(--tex-top, 0) - var(--ty)) * 1px),
+    calc(var(--tx) * -1px) calc((var(--tex-was-top, 0) - var(--ty)) * 1px) !important;
   image-rendering: pixelated; /* crisp 4px blocks — reset for real images below */
 }
 /* A write-up scrolls inside itself: `local` makes its own background travel

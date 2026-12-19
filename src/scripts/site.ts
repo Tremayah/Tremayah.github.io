@@ -290,9 +290,10 @@ function initStickyDesc(): void {
   const apply = (on: boolean): void => {
     pinned = on;
     panel.classList.toggle('is-pinned', on);
-    panel.style.cssText = on
-      ? `left:${home.left}px;top:${home.dock}px;width:${home.width}px;height:${home.height}px;`
-      : '';
+    // One property at a time, never cssText: that would also wipe the background
+    // texture background.ts keeps on the panel, blinking it out until the next step.
+    const box = { left: home.left, top: home.dock, width: home.width, height: home.height };
+    for (const [k, v] of Object.entries(box)) panel.style.setProperty(k, on ? `${v}px` : '');
   };
 
   const refresh = (): void => { measure(); apply(wantsPin()); };
