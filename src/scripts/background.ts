@@ -31,7 +31,7 @@ const SLACK = 0.25; // redraw once the view is this close (in screens) to the dr
 const SURFACES = [
   'html', 'body', '.tile--contact', '.tile--photo', '.tile--photo .tile-media', '.tile--about',
   '.more-tile--photo', '.more-tile--photo .tile-media', '.writeup', '.writeup-bar', '.essay-tile',
-  '.nav-desc', '.nav-essays', '.essay-back', '.nav-mini--anim',
+  '.nav-desc', '.nav-essays', '.essay-back', '.nav-mini--anim', '.clip-themes', '.pin-pause',
 ].join(', ');
 
 const FRAGMENT = `

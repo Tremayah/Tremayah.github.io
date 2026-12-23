@@ -598,6 +598,7 @@ async function openView(id: string, origin: Point, coverSrc: string | null, inst
       writeup.hidden = false;
       initCarousels(writeup);
       layoutProjectHero(writeup, coverSrc);
+      clipsShown(writeup);
     }
     // Instant (no wave) for reduced-motion, mobile overlay, OR a cold deep-link
     // boot (where there's no click origin to ripple from — see init).
@@ -642,8 +643,9 @@ async function swapView(id: string, origin: Point | null): Promise<void> {
       layoutProjectHero(to, null);
       openId = id;
       setDocTitle(id);
+      clipsShown(to);
     };
-    const hideFrom = (): void => { if (from) { from.hidden = true; clearMask(from); } };
+    const hideFrom = (): void => { if (from) { clipsHidden(from); from.hidden = true; clearMask(from); } };
 
     if (reduced() || compact()) { show(); hideFrom(); return; }
 
@@ -701,6 +703,7 @@ async function fizzleHome(): Promise<void> {
     // Apply the home end-state (run behind the static cover, or instantly when
     // animations are off / on mobile's full-screen overlay).
     const settle = (): void => {
+      clipsHidden(writeup);
       if (writeup) { writeup.hidden = true; clearMask(writeup); }
       openId = null;
       stage!.classList.remove('is-open');
@@ -787,6 +790,250 @@ function initContactForm(form: HTMLFormElement): void {
       })
       .catch(() => finish('error', 'retry'));
   });
+}
+
+/* ── Pinned window: the app clips (Panopsis) ─────────────────────────────────
+   A write-up with [data-clips] has a theme box, steps of words, and a window
+   pinned beside them that plays the clip for the step in view (on a phone each
+   step plays its own clip inline instead). Nothing loads while the write-up is
+   shut — it's embedded, hidden, in the home page — so the videos carry no src
+   and no poster in the markup: both are set here, for the chosen theme only,
+   once the write-up is open and the step is near, and dropped again when it
+   shuts. Every clip follows one script in every theme, so a theme change picks
+   the playing clip up at the same moment. Changing step swaps clips under the
+   site's own pixel fizzle. With animations off nothing plays: each clip shows
+   its poster, the clip's end state, and the fizzle is skipped. */
+const CLIP_DIR = '/images/panopsis/';
+const THEME_LABEL: Record<string, string> = { viscera: 'viscera', haze: 'haze', night: 'night', black: 'black', onebit: '1-bit' };
+// The chosen theme and the pause both last as long as the page does, the way
+// the animations switch does (neither is saved between visits).
+let clipTheme = 'haze';
+let clipsPaused = false;
+
+type Clips = {
+  page: HTMLElement; // the write-up: its own scroller
+  root: HTMLElement;
+  pin: HTMLElement | null;
+  steps: HTMLElement[];
+  win: HTMLVideoElement[]; // the window's clips, one per step
+  inline: HTMLVideoElement[]; // each step's own clip (phones)
+  frame: HTMLElement | null; // the window's frame (what fizzles)
+  at: number; // the step in view
+  shown: number; // the step the window shows
+  fizzing: boolean;
+  open: boolean;
+};
+const clipSets = new Map<HTMLElement, Clips>();
+const pendingSwap = new WeakMap<HTMLVideoElement, HTMLVideoElement>();
+
+const clipName = (v: HTMLVideoElement): string => v.dataset.clip ?? '';
+const clipSrc = (v: HTMLVideoElement): string => `${CLIP_DIR}${clipName(v)}-${clipTheme}.mp4`;
+const clipPoster = (v: HTMLVideoElement): string => `${CLIP_DIR}${clipName(v)}-${clipTheme}.webp`;
+const clipCaption = (name: string): string => `${name} · ${THEME_LABEL[clipTheme] ?? clipTheme}`;
+
+function setPoster(v: HTMLVideoElement): void {
+  const p = clipPoster(v);
+  if (v.getAttribute('poster') !== p) v.setAttribute('poster', p);
+}
+function unloadClip(v: HTMLVideoElement): void {
+  const next = pendingSwap.get(v);
+  if (next) { pendingSwap.delete(v); unloadClip(next); next.remove(); }
+  if (!v.dataset.src) return;
+  v.pause();
+  v.removeAttribute('src');
+  delete v.dataset.src;
+  v.load(); // drops the download and goes back to the poster
+}
+/* Load (if need be) and play a clip, or just show its poster: with animations
+   off, while paused before it has loaded, or when it's off screen. */
+function runClip(v: HTMLVideoElement, onScreen: boolean): void {
+  setPoster(v);
+  if (reduced() || !onScreen) { unloadClip(v); return; }
+  if (clipsPaused) { if (!v.paused) v.pause(); return; }
+  const src = clipSrc(v);
+  if (v.dataset.src !== src) { v.src = src; v.dataset.src = src; }
+  if (v.paused) v.play().catch(() => {});
+}
+
+function clipBars(c: Clips): void {
+  c.root.dataset.theme = clipTheme;
+  c.root.querySelectorAll<HTMLInputElement>('.clip-theme input').forEach((r) => { r.checked = r.value === clipTheme; });
+  c.root.querySelectorAll<HTMLButtonElement>('.pin-pause').forEach((b) => {
+    b.textContent = clipsPaused ? 'play' : 'pause';
+    b.setAttribute('aria-pressed', String(clipsPaused));
+  });
+  c.steps.forEach((s) => {
+    const cap = s.querySelector<HTMLElement>('.pin-cap');
+    if (cap) cap.textContent = clipCaption(s.dataset.clip ?? '');
+  });
+  const win = c.pin?.querySelector<HTMLElement>('.pin-window');
+  if (win) {
+    const cap = win.querySelector<HTMLElement>('.pin-cap');
+    if (cap) cap.textContent = clipCaption(c.steps[Math.max(0, c.shown)]?.dataset.clip ?? '');
+    win.querySelectorAll('.pin-count i').forEach((d, i) => d.classList.toggle('on', i <= c.shown));
+  }
+}
+
+/* The window shows step i: its clip on, every other clip unloaded. */
+function showStep(c: Clips, i: number, onScreen: boolean): void {
+  c.shown = i;
+  c.win.forEach((v, k) => {
+    v.classList.toggle('on', k === i);
+    if (k !== i) unloadClip(v);
+  });
+  const v = c.win[i];
+  if (v) runClip(v, onScreen);
+  const next = c.win[i + 1];
+  if (next) setPoster(next); // the next step's poster, ready for the fizzle
+  clipBars(c);
+}
+function goStep(c: Clips, i: number, onScreen: boolean, instant: boolean): void {
+  c.at = i;
+  if (c.fizzing) return; // the fizzle under way shows c.at when it's covered
+  if (instant || reduced() || !c.frame) { showStep(c, i, onScreen); return; }
+  c.fizzing = true;
+  void (async () => {
+    await pixelate(c.frame!, true);
+    if (c.open) showStep(c, c.at, onScreen);
+    await pixelate(c.frame!, false);
+    c.fizzing = false;
+    if (c.open && c.at !== c.shown) goStep(c, c.at, onScreen, false);
+  })();
+}
+
+/* Where the reader is: on a desktop, the step whose top has passed the middle
+   of the screen drives the window; on a phone, the inline clip most in view
+   (and at least 60% of it) plays, one at a time. */
+function refreshClips(c: Clips, instant = false): void {
+  if (!c.open) return;
+  const pr = c.page.getBoundingClientRect();
+  if (compact()) {
+    c.win.forEach(unloadClip);
+    let best = -1, bestShare = 0;
+    const near: boolean[] = [];
+    c.inline.forEach((v, i) => {
+      const r = (v.parentElement ?? v).getBoundingClientRect();
+      near[i] = r.top < pr.bottom + pr.height && r.bottom > pr.top - pr.height / 2;
+      if (near[i]) setPoster(v);
+      const seen = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top));
+      const share = r.height ? seen / r.height : 0;
+      if (share > bestShare) { bestShare = share; best = i; }
+    });
+    c.inline.forEach((v, i) => {
+      if (i === best && bestShare >= 0.6) runClip(v, true);
+      else unloadClip(v);
+    });
+    return;
+  }
+  c.inline.forEach(unloadClip);
+  const mid = pr.top + c.page.clientHeight / 2;
+  let at = 0;
+  c.steps.forEach((s, i) => { if (s.getBoundingClientRect().top < mid) at = i; });
+  const box = c.pin?.getBoundingClientRect();
+  const onScreen = !!box && box.top < pr.bottom + pr.height / 2 && box.bottom > pr.top;
+  if (at !== c.at || c.shown < 0) goStep(c, at, onScreen, instant || c.shown < 0);
+  else if (!c.fizzing) { const v = c.win[c.shown]; if (v) runClip(v, onScreen); }
+}
+
+/* A new theme: every clip on show swaps to the same clip in that theme. A
+   playing one carries on from the moment it had reached: the new clip loads
+   hidden underneath, seeks there, then takes its place. */
+function swapClipTheme(c: Clips, list: HTMLVideoElement[], v: HTMLVideoElement): void {
+  setPoster(v);
+  if (!v.dataset.src) return;
+  const old = pendingSwap.get(v);
+  if (old) { pendingSwap.delete(v); old.remove(); }
+  const at = v.currentTime, playing = !v.paused;
+  const nv = v.cloneNode(false) as HTMLVideoElement;
+  nv.removeAttribute('src');
+  delete nv.dataset.src;
+  nv.muted = true;
+  nv.playsInline = true;
+  nv.preload = 'auto';
+  nv.style.visibility = 'hidden';
+  setPoster(nv);
+  v.before(nv); // under v (later siblings paint on top) until it's ready
+  pendingSwap.set(v, nv);
+  let done = false;
+  const take = (): void => {
+    if (done || pendingSwap.get(v) !== nv) return;
+    done = true;
+    pendingSwap.delete(v);
+    nv.style.visibility = '';
+    const k = list.indexOf(v);
+    if (k >= 0) list[k] = nv;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    v.remove();
+    if (playing && !clipsPaused && c.open) nv.play().catch(() => {});
+  };
+  nv.addEventListener('loadedmetadata', () => {
+    const d = nv.duration || 0;
+    nv.currentTime = d ? Math.min(at + 0.25, d - 0.05) : at;
+  }, { once: true });
+  nv.addEventListener('seeked', take, { once: true });
+  setTimeout(take, 4000); // never leave the old clip stuck if the seek stalls
+  const src = clipSrc(nv);
+  nv.src = src;
+  nv.dataset.src = src;
+}
+function setClipTheme(theme: string): void {
+  if (!THEME_LABEL[theme] || theme === clipTheme) return;
+  clipTheme = theme;
+  clipSets.forEach((c) => {
+    clipBars(c);
+    if (!c.open) return;
+    [c.win, c.inline].forEach((list) => [...list].forEach((v) => {
+      if (v.getAttribute('poster') || v.dataset.src) swapClipTheme(c, list, v);
+    }));
+  });
+}
+function setClipsPaused(paused: boolean): void {
+  clipsPaused = paused;
+  clipSets.forEach((c) => {
+    clipBars(c);
+    if (!c.open) return;
+    if (paused) [...c.win, ...c.inline].forEach((v) => v.pause());
+    else refreshClips(c);
+  });
+}
+
+function clipsShown(page: HTMLElement): void {
+  const root = page.querySelector<HTMLElement>('[data-clips]');
+  if (!root) return;
+  let c = clipSets.get(page);
+  if (!c) {
+    const pin = root.querySelector<HTMLElement>('[data-pin]');
+    c = {
+      page, root, pin,
+      steps: Array.from(root.querySelectorAll<HTMLElement>('.pin-step')),
+      win: Array.from(root.querySelectorAll<HTMLVideoElement>('.pin-window .pin-video')),
+      inline: Array.from(root.querySelectorAll<HTMLVideoElement>('.pin-clip .pin-video')),
+      frame: root.querySelector<HTMLElement>('.pin-window .pin-frame'),
+      at: -1, shown: -1, fizzing: false, open: false,
+    };
+    const set = c;
+    clipSets.set(page, set);
+    root.querySelectorAll<HTMLInputElement>('.clip-theme input').forEach((r) =>
+      r.addEventListener('change', () => { if (r.checked) setClipTheme(r.value); }));
+    root.querySelectorAll<HTMLButtonElement>('.pin-pause').forEach((b) =>
+      b.addEventListener('click', () => setClipsPaused(!clipsPaused)));
+    page.addEventListener('scroll', () => refreshClips(set), { passive: true });
+    window.addEventListener('resize', () => refreshClips(set));
+    window.matchMedia('(max-width: 680px)').addEventListener('change', () => refreshClips(set, true));
+  }
+  c.open = true;
+  c.at = -1;
+  c.shown = -1;
+  clipBars(c);
+  refreshClips(c, true);
+}
+function clipsHidden(page: HTMLElement | null): void {
+  const c = page ? clipSets.get(page) : undefined;
+  if (!c) return;
+  c.open = false;
+  [...c.win, ...c.inline].forEach(unloadClip);
 }
 
 /* ── Click handling ──────────────────────────────────────────────────────── */

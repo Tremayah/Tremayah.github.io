@@ -118,6 +118,30 @@ Standard shape for a project writeup, top to bottom:
 - `.proj-row` / `.proj-posters` — bespoke full-bleed layouts for a deliberate
   hero or section break. Full-bleed is punctuation: use it for emphasis, not as
   a default.
+- **Pinned window** (`.clips` › `.clip-themes` + `.pin`) — **new: Raphael
+  chose it on 22 Dec 2026, for Panopsis.** For a piece of software shown as
+  short clips of it running. Steps of words (`.pin-step`) scroll on the left;
+  an app window (`.pin-window`) stays pinned on the right and plays the clip
+  for the step whose top has passed the middle of the screen. Changing step
+  swaps the clip under the site's own fizzle (`pixelate()` on the frame).
+  Under the window: a square per step (filled up to the current one), a
+  caption naming the clip and theme (`simpler · night`), and a pause button.
+  Above it all, a sticky **theme box** (just under the home bar): a radio
+  group, one choice per theme of the app, each with a small swatch of that
+  theme's colours, red 1.5px border, the chosen one filled red, nav font,
+  lowercase. Choosing a theme swaps every clip and poster, and the playing
+  clip carries on from the same moment, so it reads as the app changing
+  theme. Only the app inside the frame changes colour; the page never does.
+  Phones (≤680px): no window; each step shows its own clip inline (chip,
+  clip, words), and only the clip most in view plays. Animations off: no clip
+  plays, each shows its poster (the clip's end state). Weight: no `src` or
+  `poster` in the markup; site.ts (`clipsShown`) sets them, for the chosen
+  theme only, once the write-up is open and the step is near, and unloads
+  them when it shuts, so the home page (which embeds every write-up) loads
+  no video. Clips live in `public/images/<slug>/<clip>-<theme>.mp4` with a
+  `.webp` poster beside each; record at the frame's shape, 1120 × 760.
+- `.proj-credits` — small left-aligned text at the foot of a page, for the
+  sources of material that isn't Raphael's (a paper, open-licence pictures).
 
 When source material doesn't cleanly fit any of these (process diagrams, video
 stills, side-by-side comparisons with annotations), **flag it** rather than
@@ -195,6 +219,7 @@ lean on `--gap-lg` between movements.
 | `--grid-pad` | `clamp(0.75rem, 2vw, 1.5rem)` | padding around grid |
 | `--cap` | `clamp(1.5rem, 2.3vw, 2rem)` | caption band height |
 | `--marquee-h` | `clamp(2rem, 4.4vw, 3rem)` | sticky home bar height |
+| `--tag-app` | `var(--fg)` | the **app** chip (software in use; Panopsis) |
 
 Other hard-coded colors: `#ff4d4d` (UC badges), `#fff` (text on red/dark),
 `#f1f1f1` (placeholder bg), `rgba(28,28,28,0.55)` (carousel controls),

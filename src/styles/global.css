@@ -40,6 +40,10 @@
   --tag-concept:   #c718a8;
   --tag-prototype: #068a8a;
   --tag-product:   var(--title-color);
+  /* An app (software in use, not a stage of an object: Panopsis). Ink (--fg):
+     no hue at all, so it sits clear of the personal orange it shares a caption
+     with and of every chip colour above. */
+  --tag-app:       var(--fg);
 
   /* Format chip (how the project was run) — the optional third chip, left of
      the stage one. Green at 98°, the middle of the one wide gap in the hues
@@ -352,6 +356,7 @@ html.view-open { overflow: hidden; }
 .tile-tag[data-stage='concept']   { --tag-color: var(--tag-concept); }
 .tile-tag[data-stage='prototype'] { --tag-color: var(--tag-prototype); }
 .tile-tag[data-stage='product']   { --tag-color: var(--tag-product); }
+.tile-tag[data-stage='app']       { --tag-color: var(--tag-app); }
 /* Format chip — left of the stage chip, on the few projects that have one. */
 .tile-tag[data-format='design sprint'] { --tag-color: var(--tag-sprint); }
 /* "Under construction" ribbon — a top banner overlaid on any tile/section
@@ -1468,6 +1473,172 @@ html.reduce-motion *::after {
   .proj-poster-squares { order: 1; }
 }
 
+/* ── Pinned window (new, chosen by Raphael 22 Dec 2026; first used on Panopsis) ──
+   Words scroll on the left while an app window stays pinned on the right and
+   plays the clip for the step in view (site.ts → clipsShown). Above it, a sticky
+   theme box picks which of the app's themes every clip is shown in. Markup:
+   .clips > .clip-themes + .pin > (.pin-steps > .pin-step*) + .pin-window.
+   Each .pin-step also carries its own .pin-clip, shown inline instead of the
+   window on a phone. Only the app inside the frame changes colour: the page's
+   own colours never do. */
+.clips {
+  clear: both;
+  /* the theme box's height, so the window can sit clear below it */
+  --themes-h: calc(2.3 * clamp(0.7rem, 1.1vw, 0.9rem) + 3px);
+  --pin-top: calc(var(--marquee-h) + 1.2rem + var(--themes-h));
+}
+/* Sticks just under the home bar. Its top padding is a strip of page above the
+   choices, so words scrolling past don't show in the gap between the two; the
+   red border is drawn on the choices, below that strip. */
+.clip-themes {
+  position: sticky;
+  top: var(--marquee-h);
+  z-index: 1;
+  display: flex;
+  width: fit-content;
+  margin: calc(var(--gap-sm) - 0.6rem) 0 0;
+  padding-top: 0.6rem;
+  background: var(--bg);
+  font-family: var(--nav-font);
+  font-weight: 700;
+  font-size: clamp(0.7rem, 1.1vw, 0.9rem);
+  text-transform: lowercase;
+  color: var(--title-color);
+  text-align: left;
+}
+.clip-theme {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  height: 2.3em;
+  padding: 0 0.75em;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: inset 1.5px 0 0 var(--title-color), inset 0 1.5px 0 var(--title-color), inset 0 -1.5px 0 var(--title-color);
+  transition: color 0.2s ease;
+}
+.clip-theme:last-child { box-shadow: inset 1.5px 0 0 var(--title-color), inset -1.5px 0 0 var(--title-color), inset 0 1.5px 0 var(--title-color), inset 0 -1.5px 0 var(--title-color); }
+.clip-theme input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.clip-theme:hover { color: var(--highlight); }
+.clip-theme:has(input:checked) { background: var(--title-color); color: #fff; }
+.clip-theme:has(input:focus-visible) { outline: 2px solid var(--highlight); outline-offset: -5px; }
+/* A small swatch of each theme's own colours (from Panopsis's theme files). */
+.clip-sw {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  box-shadow: 0 0 0 1.5px currentColor;
+}
+.clip-sw[data-sw='viscera'] { background: linear-gradient(90deg, #e9e8e1 0 34%, #ff3d7f 0 67%, #c8f31d 0); }
+.clip-sw[data-sw='haze']    { background: linear-gradient(90deg, #eef0f6 0 34%, #f8c8de 0 67%, #4f5fc0 0); }
+.clip-sw[data-sw='night']   { background: linear-gradient(90deg, #0a0c17 0 34%, #a9b8ff 0 67%, #d7b8ff 0); }
+.clip-sw[data-sw='black']   { background: linear-gradient(90deg, #000 0 50%, #e8e6e1 0); }
+.clip-sw[data-sw='onebit']  { background: repeating-conic-gradient(#000 0 25%, #fff 0 50%) 0 0 / 50% 50%; }
+
+.pin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  gap: var(--gap-sm);
+}
+.pin-step {
+  min-height: calc(100dvh - var(--pin-top));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  text-align: left;
+}
+.project-body .pin-step h2 { margin-top: 0; }
+.pin-step p { max-width: 27rem; }
+.pin-window {
+  position: sticky;
+  top: var(--pin-top);
+  height: calc(100dvh - var(--pin-top));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+/* As wide as the column allows, but never so tall that the bar below it
+   leaves the screen. 1120 × 760 is the recordings' own shape. */
+.pin-window > * { width: min(100%, calc((100dvh - var(--pin-top) - 3.4rem) * 1120 / 760)); }
+.pin-frame {
+  position: relative;
+  aspect-ratio: 1120 / 760;
+  overflow: hidden;
+  background: var(--frame-bg, #eef0f6);
+  box-shadow: 0 0 0 1.5px var(--title-color);
+}
+/* Before a clip or its poster arrives, the frame shows the theme's ground. */
+.clips[data-theme='viscera'] { --frame-bg: #e9e8e1; }
+.clips[data-theme='haze']    { --frame-bg: #eef0f6; }
+.clips[data-theme='night']   { --frame-bg: #0a0c17; }
+.clips[data-theme='black']   { --frame-bg: #000; }
+.clips[data-theme='onebit']  { --frame-bg: #fff; }
+.pin-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
+  background: transparent;
+}
+.pin-window .pin-video { visibility: hidden; }
+.pin-window .pin-video.on { visibility: visible; }
+.pin-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 0.75rem;
+  font-family: var(--nav-font);
+  font-weight: 700;
+  font-size: clamp(0.7rem, 1.1vw, 0.9rem);
+  text-transform: lowercase;
+  color: var(--title-color);
+  text-align: left;
+}
+.pin-count { display: flex; gap: 6px; }
+.pin-count i { width: 12px; height: 12px; box-shadow: inset 0 0 0 1.5px var(--title-color); }
+.pin-count i.on { background: var(--title-color); }
+.pin-cap { flex: 1; min-width: 0; }
+.pin-pause {
+  font: inherit;
+  text-transform: lowercase;
+  padding: 0.45em 0.8em;
+  border: none;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1.5px var(--title-color);
+  color: var(--title-color);
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.pin-pause:hover,
+.pin-pause:focus-visible { background: var(--title-color); color: #fff; outline: none; }
+/* The inline clip in each step is the phone's; the window is the desktop's. */
+.pin-clip { display: none; }
+/* Reduced motion: no clip plays, so there is nothing to pause. */
+html.reduce-motion .pin-pause { display: none; }
+
+/* Credits: small, at the foot of a page. */
+.project-body .proj-credits {
+  clear: both;
+  margin-top: var(--gap-sm);
+  font-size: 0.72em;
+  line-height: 1.55;
+  text-align: left;
+}
+
+@media (max-width: 680px) {
+  .clip-themes { width: 100%; }
+  .clip-theme { flex: 1 1 0; justify-content: center; gap: 0.3em; height: 2.7em; padding: 0 0.3em; }
+  .pin { display: block; }
+  .pin-window { display: none; }
+  .pin-step { min-height: 0; margin-top: var(--gap-sm); }
+  .pin-clip { display: block; width: 100%; margin: 0.2rem 0 0.9rem; }
+}
+
 /* ── Hero pair: 2-up landscape (3:2) ───────────────
    Use <div class="hero-pair"> for two side-by-side
    hero images above the body text. */
@@ -1730,5 +1901,5 @@ html.reduce-motion .carousel-track { transition: none; }
 /* Buttons that fill red on hover / focus, and the animations toggle while it's
    on (red), drop the texture for their solid fill. (The text boxes need no rule:
    they're see-through, so the contact card's texture shows behind them.) */
-:is(.essay-tile, .nav-essays, .essay-back).bg-surface:is(:hover, :focus-visible),
+:is(.essay-tile, .nav-essays, .essay-back, .pin-pause).bg-surface:is(:hover, :focus-visible),
 .nav-mini--anim.bg-surface:has(.anim-switch:checked) { background-image: none !important; }

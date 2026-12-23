@@ -7,6 +7,7 @@ export const OPENABLE_IDS = [
   'exploration', // Acrylic Sandwich Lamps (landing)
   'keycaps', // Porcelain Keycaps (landing)
   'table-tennis-bat', // Table Tennis Bat (landing)
+  'panopsis', // Panopsis, the reading and mind-map app (first in more works)
   'living-lamp', // Living Lamp (more works)
   'progression', // Smart Jewellery (more works)
   'essays', // Design Culture essays (more works)

@@ -15,8 +15,9 @@ const projects = defineCollection({
     // How far the project got: a concept (design/render only), a working
     // prototype, or a resolved product. Drives a SECOND caption-band chip,
     // shown to the left of the scope one. Optional — omit it (e.g. the Essays
-    // text tile) and no stage chip is rendered.
-    stage: z.enum(['concept', 'prototype', 'product']).optional(),
+    // text tile) and no stage chip is rendered. 'app' is for software that's in
+    // use rather than a stage of an object (Panopsis).
+    stage: z.enum(['concept', 'prototype', 'product', 'app']).optional(),
     // How the project was run, when that's worth saying (a design sprint).
     // Drives a THIRD caption-band chip, left of the stage one. Optional — most
     // projects omit it and get no such chip.
