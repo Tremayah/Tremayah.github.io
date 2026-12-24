@@ -1,0 +1,38 @@
+---
+/*  What a project tile shows, in the landing grid and in "more works" alike:
+    the cover with its date, and a caption band of the title and its chips. (The
+    {' '}s don't show. They keep the words apart for screen readers and search
+    engines: Astro squeezes out ordinary gaps here.) */
+interface Props {
+  tile: {
+    title: string;
+    cover?: string;
+    date?: string;
+    format?: string;
+    stage?: string;
+    scope: string;
+  };
+  underConstruction: boolean;
+  first?: boolean; // on screen when the page opens, so its photo is fetched ahead of the rest
+}
+const { tile: t, underConstruction, first = false } = Astro.props;
+---
+
+{underConstruction && <span class="uc-badge">under construction</span>}
+<span class="tile-media">
+  <img
+    class="tile-img"
+    src={t.cover}
+    alt=""
+    loading={first ? undefined : 'lazy'}
+    fetchpriority={first ? 'high' : undefined}
+    decoding="async"
+  />
+  {t.date && <span class="tile-date">{t.date}</span>}
+</span>{' '}
+<span class="tile-name">
+  <span class="tile-title">{t.title}</span>{' '}
+  {t.format && <span class="tile-tag" data-format={t.format}>{t.format}</span>}{' '}
+  {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}{' '}
+  <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
+</span>

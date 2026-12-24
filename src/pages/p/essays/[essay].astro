@@ -24,6 +24,6 @@ export async function getStaticPaths() {
 const { id, title, description } = Astro.props as { id: string; title: string; description: string };
 ---
 
-<LandingLayout title={title} description={description}>
+<LandingLayout title={title} description={description} writeupOpen>
   <Landing openId={id} />
 </LandingLayout>

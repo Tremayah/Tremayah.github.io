@@ -1,0 +1,12 @@
+---
+/*  The home bar: the name scrolling across the top of every page but home, and
+    the way back there (a click anywhere on it). Twelve copies, because its
+    animation (.writeup-bar-track in global.css) slides by one of them and
+    starts over. */
+---
+
+<a class="writeup-bar" href="/" data-home tabindex="0" aria-label="Back to home">
+  <span class="writeup-bar-track" aria-hidden="true">
+    {Array.from({ length: 12 }, () => <span class="writeup-bar-item">Raphael Murray-Browne</span>)}
+  </span>
+</a>

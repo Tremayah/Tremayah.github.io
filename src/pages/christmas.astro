@@ -12,6 +12,8 @@
     Self-contained: all its CSS and JS is here. To retire it, delete this file,
     public/images/christmas/ and firebase/. */
 import '../styles/global.css';
+import HomeBar from '../components/HomeBar.astro';
+import Texture from '../components/Texture.astro';
 
 // Raphael's own words. `detail` is the bracketed part, set smaller underneath.
 // The ids are the database keys (and are listed in the rules), so rewording an
@@ -47,11 +49,7 @@ const TITLE = 'Raphy’s Christmas list';
   <link rel="stylesheet" href="https://use.typekit.net/var1bvf.css" />
 </head>
 <body class="landing-page xmas">
-  <a class="writeup-bar" href="/" aria-label="Back to home">
-    <span class="writeup-bar-track" aria-hidden="true">
-      {Array.from({ length: 14 }).map(() => <span class="writeup-bar-item">Raphael Murray-Browne</span>)}
-    </span>
-  </a>
+  <HomeBar />
 
   <main class="xmas-page">
     {/* A GIF can't be paused, so reduced motion gets a single frame of it. */}
@@ -106,9 +104,8 @@ const TITLE = 'Raphy’s Christmas list';
     </div>
   </main>
 
+  <Texture />
   <script>
-    import '../scripts/background.ts';
-
     // The Firebase Realtime Database holding the marks (project
     // "tremayah-christmas", in Raphael's Google account). This address is meant
     // to be public: what anyone may read or write is decided by the database's
@@ -247,9 +244,13 @@ const TITLE = 'Raphy’s Christmas list';
         (show ? text : addNote).focus();
       };
 
+      let last = -Infinity; // when a button here was last pressed
       li.addEventListener('click', (e) => {
         const button = (e.target as Element).closest('button');
         if (!button) return;
+        const twice = performance.now() - last < 400;
+        last = performance.now();
+        if (twice) return; // the second half of a double click would undo the first
         if (button.matches('[data-add-note]')) {
           showForm(form.hidden);
         } else if (button.matches('[data-cross]')) {
@@ -283,29 +284,38 @@ const TITLE = 'Raphy’s Christmas list';
     }
 
     /* ── "I am not Raphy" ──────────────────────────────────────────────────
-       The site's pixel fizzle (see pixelate() in site.ts): cells snap in over
-       the list, the marks appear underneath, cells snap out. Instant on phones
-       and with reduced motion, like everywhere else. */
+       The site's pixel fizzle, small (see "The pixel fizzle" in site.ts): cells
+       snap in over the list, the marks appear underneath, cells snap out.
+       Instant on phones and with reduced motion, like everywhere else. */
     async function fizzle(host: HTMLElement, swap: () => void): Promise<void> {
-      if (reduced || matchMedia('(max-width: 680px)').matches) { swap(); return; }
+      const canvas = document.createElement('canvas'); // one pixel per cell
+      const ctx = canvas.getContext('2d'); // (nothing, if a privacy extension blocks canvases)
+      if (!ctx || reduced || matchMedia('(max-width: 680px)').matches) { swap(); return; }
       const PX = 22, BUCKETS = 18, STAGGER = 220;
-      const cols = Math.round(host.clientWidth / PX), rows = Math.round(host.clientHeight / PX);
-      const overlay = el('div', 'pixel-overlay', '');
-      overlay.style.gridTemplate = `repeat(${rows}, 1fr) / repeat(${cols}, 1fr)`;
-      const cells = Array.from({ length: cols * rows }, () => el('div', 'pixel-cell', ''));
-      overlay.append(...cells);
-      host.append(overlay);
-      const wave = (opacity: string): Promise<void> => new Promise((done) => {
-        for (const c of cells) {
-          const wait = Math.floor(Math.random() * BUCKETS) * (STAGGER / BUCKETS);
-          setTimeout(() => { c.style.opacity = opacity; }, wait);
+      canvas.className = 'fizzle';
+      canvas.width = Math.max(1, Math.round(host.clientWidth / PX));
+      canvas.height = Math.max(1, Math.round(host.clientHeight / PX));
+      ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+      host.append(canvas);
+      const wave = async (cover: boolean): Promise<void> => {
+        const cells = Array.from({ length: canvas.width * canvas.height }, (_, i) => i);
+        for (let left = BUCKETS; left > 0; left--) {
+          for (let n = Math.ceil(cells.length / left); n > 0; n--) {
+            const pick = Math.floor(Math.random() * cells.length);
+            const cell = cells[pick];
+            cells[pick] = cells[cells.length - 1];
+            cells.pop();
+            const x = cell % canvas.width, y = Math.floor(cell / canvas.width);
+            if (cover) ctx.fillRect(x, y, 1, 1);
+            else ctx.clearRect(x, y, 1, 1);
+          }
+          await new Promise((next) => { setTimeout(next, STAGGER / BUCKETS); });
         }
-        setTimeout(done, STAGGER + 40);
-      });
-      await wave('1');
+      };
+      await wave(true);
       swap();
-      await wave('0');
-      overlay.remove();
+      await wave(false);
+      canvas.remove();
     }
 
     gateBtn.addEventListener('click', () => {
@@ -328,7 +338,6 @@ const TITLE = 'Raphy’s Christmas list';
   <style is:global>
     /* Raphy's words are the site red; everyone else's marks are the site blue. */
     .xmas [hidden] { display: none !important; }
-    .xmas .writeup-bar { text-decoration: none; }
     .xmas button, .xmas input { border-radius: 0; }
 
     /* The landing grid's three columns: the cat takes the first (where an open
@@ -501,6 +510,7 @@ const TITLE = 'Raphy’s Christmas list';
       .xmas-btn { min-height: 2.75rem; }
       .xmas-actions > .xmas-btn { flex: 1; }
     }
+    @media print { .xmas-title { font-size: 2.6rem; } } /* the same, on paper */
   </style>
 </body>
 </html>

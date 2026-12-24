@@ -48,18 +48,20 @@ deliberate creative decision, not a default.
 Two distinct systems, both deliberately **glitchy / non-eased** — this is a
 signature, not a placeholder for "real" easing later:
 
-- **Pixel fizzle** (`pixelate()`) — a grid of cells snap (no transition)
-  between opacity 0/1 in staggered buckets (`PX=22px`, `STAGGER=220ms`,
-  `BUCKETS=18`). Used for load-in, the "more works" pager, and going home.
-- **Radial wave** (`runStageWave`/`animateMask`) — distance-based reveal,
-  linear/no easing, `SPREAD=440ms`, `HOLD=80ms`, `±25ms` jitter for a ragged
-  edge. Used for opening/closing a project and swapping pages.
+- **The wash** (`wash()`) — static covers its box in random waves, what's
+  underneath changes, and it clears the same way. Cells snap on and off, no
+  transition (`PX=22px`, `STAGGER=220ms` each way, `BUCKETS=18`). Used for
+  going home, Back and Forward between essays, changing clip, and (its second
+  half) the load-in.
+- **The ripple** (`ripple()`) — a ragged ring of the same static travels out
+  from the clicked tile with the new page showing inside it: linear/no easing,
+  `SPREAD=440ms`, `HOLD=80ms`, `±25ms` jitter. Used for opening a page.
 - Ordinary UI transitions (hover states, form focus, carousel height) DO use
   `ease`, 0.15–0.5s — only the two "scene-change" systems above are
   deliberately non-eased.
 - `reduced()` (prefers-reduced-motion / user toggle) and `compact()` (≤680px)
-  both collapse every animation above to its instant end-state. Always
-  preserve this escape hatch for new motion.
+  both collapse every page change to its instant end-state (phones keep the
+  load-in). Always preserve this escape hatch for new motion.
 
 ### Imagery default: uncropped
 - Default for project images is **natural aspect ratio, no cropping**
@@ -68,7 +70,7 @@ signature, not a placeholder for "real" easing later:
 - The **one sanctioned exception** is the hero/cover image
   (`.wrap-hero-img`), which is `object-fit: cover` by design — it's sized to
   fill the top-left grid cell.
-- The lightbox always uses `object-fit: contain` (never crops).
+- The lightbox always shows the whole picture (never crops).
 
 ## Heuristics — judgment calls per project
 
@@ -94,7 +96,8 @@ Standard shape for a project writeup, top to bottom:
 
 ### Layout primitives (pick based on content shape)
 - `.carousel` — ≥2 related shots the reader should flick through (e.g.
-  prototype iterations). Natural aspect ratio, swipeable, with dot/arrow nav.
+  prototype iterations). Natural aspect ratio, swipeable, with arrows and a
+  counter.
   Full-width it's a feature; a tall/portrait set will dominate the page (two
   screens tall), so for those prefer the **carousel-beside-text** row below.
 - **Carousel beside text** — a `.carousel` in a row's media slot:
@@ -123,7 +126,7 @@ Standard shape for a project writeup, top to bottom:
   short clips of it running. Steps of words (`.pin-step`) scroll on the left;
   an app window (`.pin-window`) stays pinned on the right and plays the clip
   for the step whose top has passed the middle of the screen. Changing step
-  swaps the clip under the site's own fizzle (`pixelate()` on the frame).
+  swaps the clip under the site's own fizzle (`wash()` on the frame).
   Under the window: a square per step (filled up to the current one), a
   caption naming the clip and theme (`simpler · night`), and a pause button.
   Above it all, a sticky **theme box** (just under the home bar): a radio
@@ -257,7 +260,7 @@ Letter-spacing: `-0.04em` (contact name), `-0.03em` (titles/marquee),
 ### Spacing / grid
 - Landing grid: **3 columns × 2 rows**, `gap: var(--grid-gap)`,
   `padding: var(--grid-pad)`, cell height
-  `calc((100dvh - 2 * var(--grid-pad) - var(--grid-gap)) / 2)`.
+  `calc((var(--stage-h) - 2 * var(--grid-pad) - var(--grid-gap)) / 2)`.
 - Nav box (bottom-right cell): 2×2 grid, same gap, reserves `var(--cap)` at
   the bottom to align with tile captions.
 - "More works" grid: 3 columns, same row height as the landing grid.
@@ -273,40 +276,42 @@ Letter-spacing: `-0.04em` (contact name), `-0.03em` (titles/marquee),
   grid cell on iPad-portrait widths. Desktop (≥1025px) is unaffected.
 
 ### Motion details
-- **Pixel fizzle** (`pixelate()`): `PX=22px` cells, `STAGGER=220ms` total,
-  `BUCKETS=18`, ~12ms per bucket via `setTimeout` (works in background tabs),
-  no transition (snap).
-- **Radial wave** (`runStageWave`/`animateMask`): `SPREAD=440ms` wavefront
-  travel, `HOLD=80ms` ring width, `JITTER=±25ms`, `BIN=16ms` bucketing,
-  distance-normalized timing, linear/no easing, driven by
-  `requestAnimationFrame`.
+- **Static** (`layStatic()`): cells of about 22px (`PX`), flat `--bg`, on one
+  small canvas per layer with `image-rendering: pixelated`.
+- **The wash**: `STAGGER=220ms` to cover and again to clear, in `BUCKETS=18`
+  random waves.
+- **The ripple**: `SPREAD=440ms` from the click to the far corner whatever the
+  distance, `HOLD=80ms` ring width, `JITTER=±25ms`, linear/no easing.
+- Both are clocked by `play()`: once per screen refresh, held up by a slow frame
+  rather than skipping ahead, and straight to the end in a background tab. Click
+  through to somewhere else meanwhile and the rest runs 3× as fast (`HURRY`).
 - Ordinary transitions: hover/focus/carousel-height etc. use `ease`,
   0.15–0.5s.
-- Keyframes: marquee scroll (`26s linear infinite`), send-button dots
+- Keyframes: marquee scroll (one name every 18.6s, linear), send-button dots
   (`1.05s infinite ease-in-out`, staggered), lightbox in/out (`0.18s` /
   `0.15s ease`).
 - `html.reduce-motion` collapses everything to `0.001ms`/1 iteration.
-  `compact()` (≤680px) also disables the radial wave and hero float-wrap.
+  `compact()` (≤680px) also disables the page-change fizzle and hero float-wrap.
 
 ### Imagery rules
 - Tile images (`.tile-img`): `object-fit: cover`, fills tile.
-- Hero (`.wrap-hero-img`): `object-fit: cover`, floats left on desktop (sized
-  to the top-left grid cell by JS), full-width stacked on mobile. **The only
+- Hero (`.wrap-hero-img`): `object-fit: cover`, floats left on desktop (the
+  size of the top-left grid cell), full-width stacked on mobile. **The only
   sanctioned crop.**
 - Carousel: natural aspect ratio (`width: 100%; height: auto`), JS sets
   per-slide track height, `transition: height 0.3s ease`.
 - `.hero-pair` / `.hero-trio`: cropped to 3:2, `object-fit: cover`.
 - `.img-grid`: cropped to 1:1 (square), `object-fit: cover`.
-- Lightbox: `object-fit: contain`, max `90vw`/`90dvh`, dark overlay
+- Lightbox: whole picture, max `90vw`/`1200px`/90% of the screen's height, dark overlay
   `rgba(0,0,0,0.9)`.
 - Image placeholders: `aspect-ratio: 3/2`, diagonal-stripe pattern, dashed red
   border.
 
 ### Composition reference (writeup shell)
-- `.writeup`: fills the stage (`position: absolute; inset: 0`), `z-index: 6`,
-  scrollable, `background: var(--bg)`.
+- `.writeup`: covers the screen (`position: fixed; inset: 0`), `z-index: 6`,
+  its own scroller, `background: var(--bg)`. The page behind stays where it was.
 - `.writeup-bar`: sticky top, `z-index: 2`, height `var(--marquee-h)`, red
-  bottom border, scrolling marquee of the project name, click → home.
+  bottom border, scrolling marquee of Raphael's name, click → home.
 - `.writeup-title`: `lores-9-plus-narrow`, red, uppercase, large.
 - `.project-desc`: bold lead paragraph, body font.
 - `.project-body`: justified, body font, red text, `h2`/`h3` uppercase bold,
@@ -316,9 +321,14 @@ Letter-spacing: `-0.04em` (contact name), `-0.03em` (titles/marquee),
   beside it and clear the next block below.
 
 ### Z-index layers (ascending)
-`auto` (grid/body) → `2` (writeup-bar) → `3` (UC badges) → `4` (per-tile pixel
-overlay) → `6` (writeup) → `8` (stage pixel overlay) → `100` (writeup on
-mobile) → `200` (lightbox).
+`-1` (the texture) → `auto` (grid/body) → `2` (writeup-bar, tile dates) → `3`
+(UC badges) → `4` (static on a tile) → `5` (the pinned description panel) → `6`
+(writeup) → `7` (a writeup rippling in over another) → `8` (full-screen static)
+→ `200` (lightbox).
+
+`.stage` and `.more-grid` each keep their own stack (`isolation: isolate`), the
+stage's above the other's: that's what keeps every part of the lower tiles under
+an open writeup.
 
 ### Other conventions
 - `box-sizing: border-box`, `margin: 0; padding: 0` reset globally.

@@ -3,19 +3,22 @@
    of the flat off-white. Chosen in /lab2 as "C07 dithered 4px · greys ·
    4 levels · 16 steps/s · speed 0.20× · strength 100% · size 1.00× · no grain".
 
-   A WebGL fragment shader draws the clouds into a small offscreen canvas — one
-   texel per 4px block, covering the stretch of page around what's on screen —
-   which is exported as a BMP (see draw()) and painted (pixelated) onto every
-   surface that used to show --bg. It's set on the page, not the screen: each surface's
-   background is offset by where that surface sits on its page (the document,
-   or an open write-up, which scrolls inside itself), so the texture scrolls
-   natively with the content. (No `background-attachment: fixed` — iOS ignores
-   it.)
+   A WebGL fragment shader draws the clouds, one texel per 4px block. The result
+   is copied to a <canvas> lying behind the page, under everything on it, and
+   blown up with `image-rendering: pixelated`. A step only changes that one small
+   picture: nothing on the page is restyled or repainted, which is what keeps 16
+   steps a second cheap.
 
-   Buttons that fill red on hover keep their fill (CSS drops the texture
-   then); the see-through text boxes show the card's texture behind them. With
-   animations off (the toggle, or prefers-reduced-motion) the texture holds
-   still. Without WebGL the site simply keeps its flat background.
+   The texture belongs to the page, not the screen: the canvas sits in the page
+   (the document, or an open write-up, which scrolls inside itself) and scrolls
+   with it, so there's nothing to keep up with the scrolling. It covers the
+   stretch around what's on screen, and moves along once the view nears its edge.
+   The boxes that float over a page are opaque, so each carries a patch of the
+   page's texture, kept lined up with what's around it.
+
+   With animations off (the toggle, or prefers-reduced-motion) the texture holds
+   still. Without WebGL, or a canvas to copy it to (some privacy extensions block
+   them), the site simply keeps its flat background.
    ========================================================================== */
 
 const PX = 4; // block size, CSS px
@@ -25,24 +28,16 @@ const UNIT = 640; // CSS px per noise unit — the cloud size picked in the lab
 const MARGIN = 0.75; // screens of texture drawn beyond each edge of the view
 const SLACK = 0.25; // redraw once the view is this close (in screens) to the drawn edge
 
-// Everything that showed the flat off-white (and the description panel's
-// white). The red-filling buttons and the animations toggle swap the texture
-// for their fill on hover / while on — see global.css.
-const SURFACES = [
-  'html', 'body', '.tile--contact', '.tile--photo', '.tile--photo .tile-media', '.tile--about',
-  '.more-tile--photo', '.more-tile--photo .tile-media', '.writeup', '.writeup-bar', '.essay-tile',
-  '.nav-desc', '.nav-essays', '.essay-back', '.nav-mini--anim', '.clip-themes', '.pin-pause',
-].join(', ');
+// The boxes that float over what's on their page (see .tex in global.css).
+const FLOATING = '.writeup-bar, .essay-back, .clip-themes, .nav-desc';
 
+const VERTEX = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }';
 const FRAGMENT = `
   precision highp float;
   uniform vec2 uRes;      // canvas size, texels
   uniform float uRowOff;  // page row (in blocks) of the canvas's top row
   uniform float uT;       // time, already scaled by SPEED
   const float SCALE = ${(PX / UNIT).toFixed(6)};
-  const vec3 F = vec3(0.98);                   // --bg, #fafafa
-  const vec3 MID = vec3(0.958, 0.956, 0.950);
-  const vec3 DEEP = vec3(0.938, 0.935, 0.927);
   float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float noise(vec3 x) {
     vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -60,241 +55,191 @@ const FRAGMENT = `
     vec2 p = (cell + 0.5) * SCALE;
     // Cloud value → 4 levels, with an ordered dither between neighbouring levels.
     float b = smoothstep(0.40, 0.68, fbm(vec3(p * 2.2 + vec2(uT * 0.015, 0.0), uT * 0.01))) * 4.0;
-    float k = min(floor(b) + (fract(b) > bayer8(cell) ? 1.0 : 0.0), 3.0) / 3.0;
-    vec3 c = k < 0.5 ? mix(F, MID, k * 2.0) : mix(MID, DEEP, k * 2.0 - 1.0);
-    gl_FragColor = vec4(c.bgr, 1.0); // blue-green-red: the byte order a BMP wants
+    float level = floor(b) + (fract(b) > bayer8(cell) ? 1.0 : 0.0);
+    // Each is a faint shadow, not a colour: over --bg they come to #f6f6f5, #f3f2f0
+    // and #efeeec, and they still suit a page that a phone or an extension has darkened.
+    vec4 shade = level < 0.5 ? vec4(0) : level < 1.5 ? vec4(1, 1, 0, 5) : level < 2.5 ? vec4(3, 2, 0, 10) : vec4(3, 2, 0, 14);
+    gl_FragColor = shade / 255.0;
   }`;
 
-function setup(): void {
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { antialias: false });
-  if (!gl) return;
-  const shader = (type: number, src: string): WebGLShader | null => {
-    const s = gl.createShader(type);
-    if (!s) return null;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+/* ── Drawing the clouds ───────────────────────────────────────────────────── */
+const clouds = document.createElement('canvas'); // never on the page: copied from
+const options: WebGLContextAttributes = { antialias: false, depth: false, powerPreference: 'low-power' };
+let gl = clouds.getContext('webgl', { ...options, failIfMajorPerformanceCaveat: true });
+// No graphics chip to draw with: it still can be, on the processor, but not 16
+// times a second. The texture shows, holding still.
+const slow = !gl;
+gl ??= clouds.getContext('webgl', options);
+
+type Uniforms = Record<'uRes' | 'uRowOff' | 'uT', WebGLUniformLocation | null>;
+let uniforms: Uniforms | null = null; // null: not ready to draw (yet, or the context is lost)
+
+/* Compiling can take a while on some machines, so where the browser will do it
+   in the background, let it, and look in every so often. */
+async function build(gl: WebGLRenderingContext): Promise<void> {
+  const program = gl.createProgram()!;
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+    const shader = gl.createShader(type)!;
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  while (parallel && !gl.isContextLost() && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+    await new Promise((later) => { setTimeout(later, 20); });
+  }
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); // one full-screen triangle
+  const corner = gl.getAttribLocation(program, 'a');
+  gl.enableVertexAttribArray(corner);
+  gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+  uniforms = {
+    uRes: gl.getUniformLocation(program, 'uRes'),
+    uRowOff: gl.getUniformLocation(program, 'uRowOff'),
+    uT: gl.getUniformLocation(program, 'uT'),
   };
-  type Uniforms = Record<'uRes' | 'uRowOff' | 'uT', WebGLUniformLocation | null>;
-  function build(): Uniforms | null {
-    const vs = shader(gl!.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }');
-    const fs = shader(gl!.FRAGMENT_SHADER, FRAGMENT);
-    const prog = gl!.createProgram();
-    if (!vs || !fs || !prog) return null;
-    gl!.attachShader(prog, vs);
-    gl!.attachShader(prog, fs);
-    gl!.linkProgram(prog);
-    if (!gl!.getProgramParameter(prog, gl!.LINK_STATUS)) return null;
-    gl!.useProgram(prog);
-    gl!.bindBuffer(gl!.ARRAY_BUFFER, gl!.createBuffer());
-    gl!.bufferData(gl!.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl!.STATIC_DRAW); // one full-screen triangle
-    const loc = gl!.getAttribLocation(prog, 'a');
-    gl!.enableVertexAttribArray(loc);
-    gl!.vertexAttribPointer(loc, 2, gl!.FLOAT, false, 0, 0);
-    return {
-      uRes: gl!.getUniformLocation(prog, 'uRes'),
-      uRowOff: gl!.getUniformLocation(prog, 'uRowOff'),
-      uT: gl!.getUniformLocation(prog, 'uT'),
-    };
-  }
-  let uniforms = build();
-  if (!uniforms) return;
-
-  const root = document.documentElement;
-  const surfaces = [...document.querySelectorAll<HTMLElement>(SURFACES)];
-  surfaces.forEach((el) => el.classList.add('bg-surface'));
-  root.classList.add('bg-texture');
-
-  const scrolling = (): HTMLElement => (document.scrollingElement as HTMLElement) ?? root;
-  const openWriteups = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.writeup:not([hidden])')];
-  const animated = (): boolean => !root.classList.contains('reduce-motion');
-  // Time keeps running across page loads (the project pages are separate
-  // documents), wrapping every ~14 hours so the shader's floats stay precise.
-  const now = (): number => ((Date.now() / 1000) * SPEED) % 10000;
-  let frozenAt = now();
-  let covered = { start: 0, end: 0, cols: 0 }; // the stretch of page on show
-
-  /* Each surface's offset on its page: the document, or — inside an open
-     write-up — that write-up's scrolling content. A write-up's own background
-     uses `background-attachment: local`, so it needs no offset at all. */
-  function place(): void {
-    for (const el of surfaces) {
-      if (el === root || el === document.body || el.classList.contains('writeup')) continue;
-      if (!el.getClientRects().length) continue; // hidden — placed when shown
-      const r = el.getBoundingClientRect();
-      const page = el.parentElement?.closest<HTMLElement>('.writeup');
-      let x = r.left + window.scrollX, y = r.top + window.scrollY;
-      if (page) {
-        const p = page.getBoundingClientRect();
-        x = r.left - (p.left + page.clientLeft) + page.scrollLeft;
-        y = r.top - (p.top + page.clientTop) + page.scrollTop;
-      }
-      const tx = String(Math.round(x)), ty = String(Math.round(y));
-      if (el.style.getPropertyValue('--tx') !== tx) el.style.setProperty('--tx', tx);
-      if (el.style.getPropertyValue('--ty') !== ty) el.style.setProperty('--ty', ty);
-    }
-  }
-
-  // How far down every scroller that's on show has scrolled: the document, plus
-  // any open write-up. If they're far apart, only the open write-up counts — the
-  // grid is hidden behind it (a phone keeps the page where it was when a project
-  // opens). Never negative: Safari's scrollTop is, while it bounces at the top.
-  function views(): number[] {
-    const tops = [scrolling(), ...openWriteups()].map((s) => Math.max(0, s.scrollTop));
-    const apart = Math.max(...tops) - Math.min(...tops) > window.innerHeight * 1.5;
-    return apart ? tops.slice(-1) : tops;
-  }
-
-  // The stretch of page to draw: those views, with a margin either side.
-  function range(): [number, number] {
-    const vh = window.innerHeight, m = vh * MARGIN, tops = views();
-    return [Math.max(0, Math.min(...tops) - m), Math.max(...tops) + vh + m];
-  }
-
-  const columns = (): number => Math.ceil(root.clientWidth / PX);
-
-  // Renders the clouds for the stretch of page around the view into the
-  // (offscreen) canvas, and says which stretch that is.
-  type Stretch = { start: number; end: number; size: string; cols: number; rows: number };
-  function render(): Stretch | null {
-    if (!uniforms || gl!.isContextLost()) return null; // what's on screen holds still
-    const [from, to] = range();
-    const start = Math.floor(from / PX) * PX;
-    const cols = columns(), rows = Math.ceil((to - start) / PX);
-    if (!cols || rows <= 0) return null;
-    if (canvas.width !== cols || canvas.height !== rows) { canvas.width = cols; canvas.height = rows; }
-    gl!.viewport(0, 0, cols, rows);
-    gl!.uniform2f(uniforms.uRes, cols, rows);
-    gl!.uniform1f(uniforms.uRowOff, start / PX);
-    gl!.uniform1f(uniforms.uT, (animated() ? now() : frozenAt) + 40);
-    gl!.drawArrays(gl!.TRIANGLES, 0, 3);
-    return { start, end: start + rows * PX, size: `${cols * PX}px ${rows * PX}px`, cols, rows };
-  }
-
-  // The canvas as an uncompressed 32-bit BMP. There's nothing to encode, so
-  // making it costs only the GPU read-back (~1 ms). Rows run bottom-up in both
-  // a BMP and readPixels, so they go in as they come; the shader has already
-  // written each pixel's channels in BMP's blue-green-red order.
-  let pixels = new Uint8Array(0);
-  function bmp({ cols, rows }: Stretch): Blob {
-    const size = cols * rows * 4;
-    if (pixels.length !== size) pixels = new Uint8Array(size);
-    gl!.readPixels(0, 0, cols, rows, gl!.RGBA, gl!.UNSIGNED_BYTE, pixels);
-    const head = new DataView(new ArrayBuffer(54));
-    head.setUint16(0, 0x4d42, true); // "BM"
-    head.setUint32(2, 54 + size, true); // file size
-    head.setUint32(10, 54, true); // where the pixels start
-    head.setUint32(14, 40, true); // BITMAPINFOHEADER
-    head.setInt32(18, cols, true);
-    head.setInt32(22, rows, true); // positive: bottom-up
-    head.setUint16(26, 1, true); // planes
-    head.setUint16(28, 32, true); // bits per pixel (compression 0: none)
-    head.setUint32(34, size, true);
-    return new Blob([head.buffer, pixels], { type: 'image/bmp' });
-  }
-
-  // Puts a rendered texture on every surface, on top of the one it replaces. A
-  // browser may take a frame or two to load or decode a background image even
-  // when the page has already loaded it, and paints nothing until then — on its
-  // own, the texture would blink out to the flat colour. With the last one still
-  // underneath, all that shows is a step 1/16 s old. Set on the surfaces
-  // themselves (non-inherited — see global.css), so only they restyle.
-  let shown: { url: string; s: Stretch } | null = null;
-  function show(url: string, s: Stretch): void {
-    const layer = (name: string, url: string, s: Stretch): [string, string][] =>
-      [[`--${name}`, `url("${url}")`], [`--${name}-size`, s.size], [`--${name}-top`, String(s.start)]];
-    const props = [...layer('tex', url, s), ...(shown ? layer('tex-was', shown.url, shown.s) : [])];
-    for (const el of surfaces) {
-      for (const [k, v] of props) if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v);
-    }
-    shown = { url, s };
-    covered = { start: s.start, end: s.end, cols: s.cols };
-  }
-
-  // Draws the texture and shows it: 16 times a second while animating, and
-  // whenever the view nears the edge of what's drawn. The frame goes over as a
-  // BMP behind a short blob: URL, loaded before it's swapped in, which costs the
-  // page ~3 ms. (Not a data: URL: Safari loads those late, so the page blinked,
-  // and its ~100 KB of text is slow to parse into every surface's style. Not
-  // canvas.toBlob: Chrome only encodes that PNG in idle time, which here took
-  // about a second per step. And it waits for `load`, not img.decode(), which
-  // only settles once frames are drawn.)
-  let inFlight: { at: number } | null = null;
-  const held: { url: string; img: HTMLImageElement }[] = [];
-  function draw(): void {
-    // One at a time: if the last is still loading, skip this one (a draw stuck
-    // for a whole second is given up on).
-    if (inFlight && performance.now() - inFlight.at < 1000) return;
-    const s = render();
-    if (!s) return;
-    const mine = { at: performance.now() };
-    inFlight = mine;
-    const url = URL.createObjectURL(bmp(s));
-    const img = new Image();
-    img.onload = () => {
-      if (inFlight !== mine) { URL.revokeObjectURL(url); return; } // given up on
-      inFlight = null;
-      show(url, s);
-      // Hold on to the two images on the surfaces and the one before them (they
-      // may still be painting it until their restyle); free anything older.
-      held.push({ url, img });
-      while (held.length > 3) URL.revokeObjectURL(held.shift()!.url);
-      cover(); // in case the view moved on while it loaded
-    };
-    img.onerror = () => {
-      if (inFlight === mine) inFlight = null;
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
-  }
-
-  // Redraws only if something on screen is about to leave the drawn stretch, or
-  // the page has changed width. (A phone's toolbar sliding away fires `resize`
-  // again and again as you scroll; that alone needs no new texture.)
-  function cover(): void {
-    const vh = window.innerHeight, slack = vh * SLACK;
-    const out = views().some((top) => Math.max(0, top - slack) < covered.start || top + vh + slack > covered.end);
-    if (out || covered.cols !== columns()) draw();
-  }
-
-  // The graphics context can be taken away (phones do it to background tabs).
-  // Drawing with a lost one would paint the page black, so the last texture stays
-  // put (see render) until the context comes back and everything's set up again.
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); uniforms = null; });
-  canvas.addEventListener('webglcontextrestored', () => { uniforms = build(); draw(); });
-
-  // The animation loop. It stops itself when animations are switched off (the
-  // texture then holds still; scrolling and views still keep it placed and
-  // covered) and is restarted by the class observer below when they're back.
-  let running = false;
-  function tick(): void {
-    running = animated();
-    if (!running) return;
-    setTimeout(tick, 1000 / FPS);
-    if (document.hidden) return;
-    place();
-    draw();
-  }
-
-  document.addEventListener('scroll', () => { place(); cover(); }, { capture: true, passive: true });
-  addEventListener('resize', () => { place(); cover(); });
-  // A view opening or closing unhides / hides its write-up.
-  new MutationObserver(() => requestAnimationFrame(() => { place(); cover(); }))
-    .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
-  // html.view-open and the animations toggle (html.reduce-motion). Switching
-  // animations off just freezes the clock — the texture on screen is the
-  // latest step already, so there's nothing to redraw.
-  new MutationObserver(() => {
-    if (!animated()) frozenAt = now();
-    else if (!running) tick();
-    place();
-    cover();
-  }).observe(root, { attributes: true, attributeFilter: ['class'] });
-
-  place();
-  draw();
-  tick();
 }
 
-setup();
+function drawClouds(gl: WebGLRenderingContext, at: Uniforms, cols: number, rows: number, firstRow: number): void {
+  if (clouds.width !== cols || clouds.height !== rows) { clouds.width = cols; clouds.height = rows; }
+  gl.viewport(0, 0, cols, rows);
+  gl.uniform2f(at.uRes, cols, rows);
+  gl.uniform1f(at.uRowOff, firstRow);
+  gl.uniform1f(at.uT, (held ?? now()) + 40);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* Time keeps running across page loads, wrapping every ~14 hours so the
+   shader's floats stay precise. `held` is where it stopped, while it's stopped. */
+const now = (): number => ((Date.now() / 1000) * SPEED) % 10000;
+let held: number | null = null;
+
+/* ── Putting them behind each page ────────────────────────────────────────── */
+type Layer = { box: HTMLElement; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
+type Page = Layer & {
+  scroller: Element;
+  first: number; // the page row (in blocks) its canvas starts at
+  patches: Layer[];
+};
+
+function layer(host: Element): Layer {
+  const box = document.createElement('div');
+  const canvas = document.createElement('canvas');
+  box.className = 'tex';
+  box.append(canvas);
+  host.prepend(box);
+  return { box, canvas, ctx: canvas.getContext('2d')! };
+}
+function size({ canvas }: Layer, cols: number, rows: number): void {
+  if (canvas.width === cols && canvas.height === rows) return;
+  canvas.width = cols;
+  canvas.height = rows;
+  canvas.style.width = `${cols * PX}px`;
+  canvas.style.height = `${rows * PX}px`;
+}
+/* Fills a layer from `source`, starting at that block of it, over whatever it held. */
+function fill({ ctx }: Layer, source: HTMLCanvasElement, col: number, row: number): void {
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(source, -col, -row);
+}
+
+const writeups = [...document.querySelectorAll<HTMLElement>('.writeup')];
+const known = new Map<Element, Page>();
+function pageOf(writeup: HTMLElement | null): Page {
+  const host = writeup?.querySelector('.writeup-page') ?? document.body;
+  let page = known.get(host);
+  if (!page) {
+    const floating = [...host.querySelectorAll(FLOATING)].filter((el) => el.closest('.writeup') === writeup);
+    page = { ...layer(host), scroller: writeup ?? document.scrollingElement!, first: 0, patches: floating.map(layer) };
+    known.set(host, page);
+  }
+  return page;
+}
+/* What's on show: any open write-up, or else the page they all lie over. */
+function showing(): Page[] {
+  const open = writeups.filter((w) => !w.hidden);
+  return open.length ? open.map(pageOf) : [pageOf(null)];
+}
+
+const columns = (page: Page): number => Math.ceil(page.box.clientWidth / PX);
+
+function draw(page: Page): void {
+  const cols = columns(page);
+  if (!uniforms || !cols) return; // what's on screen holds still
+  const screen = window.innerHeight;
+  page.first = Math.max(0, Math.floor((page.scroller.scrollTop - screen * MARGIN) / PX));
+  size(page, cols, Math.ceil((screen * (1 + 2 * MARGIN)) / PX));
+  drawClouds(gl!, uniforms, cols, page.canvas.height, page.first);
+  fill(page, clouds, 0, 0);
+  page.canvas.style.transform = `translateY(${page.first * PX}px)`;
+  patch(page);
+}
+
+/* Each floating box shows the bit of its page's texture that it's covering. */
+function patch(page: Page): void {
+  const origin = page.box.getBoundingClientRect();
+  for (const p of page.patches) {
+    const box = p.box.getBoundingClientRect();
+    if (!box.width) continue; // not showing one just now
+    const x = box.left - origin.left, y = box.top - origin.top;
+    const col = Math.floor(x / PX), row = Math.floor(y / PX);
+    size(p, Math.ceil(box.width / PX) + 1, Math.ceil(box.height / PX) + 1);
+    fill(p, page.canvas, col, row - page.first);
+    p.canvas.style.transform = `translate(${col * PX - x}px, ${row * PX - y}px)`;
+  }
+}
+
+/* After a scroll or a resize: redraw only if something on screen is about to
+   leave the drawn stretch, or the page has changed width. (A phone's toolbar
+   sliding away resizes the page again and again as you scroll; that alone needs
+   no new texture.) */
+function follow(page: Page): void {
+  const screen = window.innerHeight, slack = screen * SLACK;
+  const top = page.scroller.scrollTop, start = page.first * PX, end = start + page.canvas.height * PX;
+  const nearEdge = (start > 0 && top - slack < start) || top + screen + slack > end;
+  if (nearEdge || page.canvas.width !== columns(page)) draw(page);
+  else patch(page);
+}
+
+/* ── Keeping it going ─────────────────────────────────────────────────────── */
+async function start(): Promise<void> {
+  if (!gl || !document.createElement('canvas').getContext('2d')) return;
+  await build(gl);
+  if (!uniforms) return;
+  const root = document.documentElement;
+  const drawAll = (): void => showing().forEach(draw);
+  const followAll = (): void => showing().forEach(follow);
+
+  // 16 steps a second, unless animations are off. It also sits out page changes
+  // (half a second is nothing at this speed), which leaves them the machine.
+  let timer = 0;
+  const step = (): void => { if (!document.hidden && !root.classList.contains('fizzing')) drawAll(); };
+  const run = (): void => {
+    const on = !slow && !root.classList.contains('reduce-motion');
+    if (on === !!timer) return;
+    held = on ? null : now();
+    if (on) timer = window.setInterval(step, 1000 / FPS);
+    else { clearInterval(timer); timer = 0; }
+  };
+
+  held = now();
+  run();
+  drawAll();
+  root.classList.add('bg-texture');
+
+  new MutationObserver(run).observe(root, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('scroll', followAll, { capture: true, passive: true });
+  window.addEventListener('resize', followAll);
+  // A page change shows and hides write-ups; this runs before they're painted.
+  const shown = new MutationObserver(drawAll);
+  writeups.forEach((w) => shown.observe(w, { attributes: true, attributeFilter: ['hidden'] }));
+
+  // The graphics context can be taken away (phones do it to background tabs).
+  // The last texture stays put until it's back and everything's set up again.
+  clouds.addEventListener('webglcontextlost', (e) => { e.preventDefault(); uniforms = null; });
+  clouds.addEventListener('webglcontextrestored', () => { build(gl!).then(drawAll); });
+}
+start();

@@ -2,10 +2,10 @@
    Raphael Murray-Browne — portfolio
    Global stylesheet. Imported once by LandingLayout.astro.
 
-   The whole site is a single page (see index.astro): a 3×2 grid of tiles,
-   each holding a project, the contact card, or the "more works" pager.
-   Clicking a tile pixel-dissolves the others and reveals that project's
-   writeup as a flowing article filling the freed space.
+   The whole site is a single page (see Landing.astro): a 3×2 grid of tiles
+   that fills the screen, the "more works" tiles below it, and every write-up
+   embedded and hidden. Clicking a tile opens its write-up over the lot, under a
+   ripple of static (site.ts).
    ========================================================================== */
 
 :root {
@@ -55,6 +55,10 @@
   --grid-gap: clamp(0.5rem, 1.5vw, 1.25rem);
   --grid-pad: clamp(0.75rem, 2vw, 1.5rem);
 
+  /* What's on screen: the window, less a phone's toolbars when they're out.
+     (Browsers from before 2022 only know it without them.) */
+  --screen: 100vh;
+
   /* How tall the 3x2 stage is. Normally the viewport — the grid is meant to
      fill the screen exactly — but never less than 46rem, because below that the
      rows are shorter than the contact card and the about copy need and both get
@@ -62,7 +66,7 @@
      Short screens get a stage slightly taller than the window and a little
      scrolling instead, which keeps the composition intact. The "more works"
      rows read the same token so they stay the same height as a landing row. */
-  --stage-h: max(100dvh, 46rem);
+  --stage-h: max(var(--screen), 46rem);
 
   /* Caption band: the fixed strip under each photo where the title sits. Shared
      so the nav boxes and the send button align to the same image-bottom line as
@@ -72,6 +76,7 @@
   /* Sticky home marquee height (shown when not on the homepage). */
   --marquee-h: clamp(2rem, 4.4vw, 3rem);
 }
+@supports (height: 1dvh) { :root { --screen: 100dvh; } }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -84,48 +89,70 @@ html, body {
 
 /* ════════════════════════════════════════════════════════════════════════════
    SINGLE-PAGE LANDING
-   A 3×2 grid of tiles that fills the viewport (no scrolling). Clicking a tile
-   keeps it in place, pixel-dissolves the other five, and reveals that project's
-   writeup in the freed space. "More works" pages the other five tiles to a
-   second set. All behaviour is in site.ts.
+   All behaviour is in site.ts.
    ════════════════════════════════════════════════════════════════════════════ */
 
 /* The document element is the scroller (so window.scrollY / scrollTo track the
    page); keep horizontal overflow clipped. */
 html { overflow-x: hidden; }
 .landing-page {
-  min-height: 100dvh;
+  position: relative;
+  /* Its own stacking context, so the background texture (z -1) sits over this
+     background and under everything on the page. */
+  isolation: isolate;
+  min-height: var(--screen);
   height: auto;
   background: var(--bg);
 }
-/* While a project/CV is open the page is locked so the (fixed/absolute) writeup
-   stays put and the grid behind can't scroll away. */
+/* While a write-up is open the page behind keeps its place and can't scroll.
+   --scrollbar is the room its scrollbar was taking up (0 where scrollbars
+   float over the page), held open so the grid doesn't shift as it goes. */
 html.view-open { overflow: hidden; }
+html.view-open .landing-page { padding-right: var(--scrollbar, 0px); }
 .stage {
   position: relative;
   height: var(--stage-h);
   width: 100%;
   overflow: hidden;
-  /* Own stacking context so the open-state layers order predictably:
-     full-stage fizzle (8) > writeup (6) > grid. */
+  /* Its own stack: the full-screen static (8) > a write-up rippling in over
+     another (7) > an open write-up (6) > the pinned description panel (5) >
+     static on a tile (4) > the grid. And the whole stack sits above the "more
+     works" tiles below it, which the write-ups, the static and the panel all
+     cover when the page is scrolled that far. */
   isolation: isolate;
-  /* ...and the whole stack sits above the "more works" tiles below it. Those
-     are position: relative too, so without this they'd paint over anything of
-     the stage's that reaches them — the pinned description panel, and (on
-     mobile, where it's a fixed full-screen overlay) an open write-up. */
   z-index: 1;
 }
-/* Hidden until site.ts has covered the tiles with pixels, so they assemble
-   from the background rather than flicking in. (no-JS still shows the grid.)
-   The delayed keyframe is a fail-safe: if the script never loads (flaky
-   network — distinct from scripting:none below), the grid still appears. */
-.stage:not(.ready) .landing-grid {
+/* Nothing shows until site.ts says it's ready to be seen: on the home page, once
+   the tiles are under static for them to assemble out of; on a write-up's own
+   address, once its typefaces are in. The delayed keyframe is a fail-safe: if
+   the script breaks, everything still appears. With scripts switched off nothing
+   is hidden in the first place (the page's own <head> script adds .js). */
+html.js:not(.ready) :is(.landing-grid, .more-grid, .writeup) {
   visibility: hidden;
-  animation: grid-failsafe 0s 2.5s forwards;
+  animation: show-anyway 0s 2.5s forwards;
 }
-@keyframes grid-failsafe { to { visibility: visible; } }
-@media (scripting: none) {
-  .landing-grid { visibility: visible !important; }
+@keyframes show-anyway { to { visibility: visible; } }
+/* (Except Panopsis's clips, which can't play without them.) */
+html:not(.js) :is(.clip-themes, .pin-window, .pin-clip) { display: none; }
+html:not(.js) .pin-step { min-height: 0; margin-top: var(--gap-sm); }
+/* The photos on screen are fetched first. The host sends everything it's asked
+   for at once, so any others would slow them down: the tiles further down, and
+   the grid behind an open write-up, wait their turn. (They're marked lazy, and
+   a lazy picture isn't fetched while it isn't laid out.) */
+html.photos-first .more-tile .tile-img,
+html.photos-first.view-open .tile-img { display: none; }
+/* The links that open, swap and leave pages: tiles, cards and bars, not words.
+   They press like buttons, so a click that slips a few pixels has to count as a
+   click, not as dragging the link or its photo away. (Refusing the drag, which is
+   what site.ts does for browsers without the last line, is too late for Safari:
+   it has given up on the click by then.) */
+:is([data-open], [data-home], [data-back]) { text-decoration: none; }
+:is([data-open], [data-home], [data-back]),
+:is([data-open], [data-home], [data-back]) img { -webkit-user-drag: none; }
+/* Nor does a double click on one of them, or on any other control, highlight its words. */
+:is([data-open], [data-home], [data-back], .nav-mini, .clip-theme, .carousel-counter) {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* The page is freely scrollable on the homepage — scrolling down reveals the
@@ -137,6 +164,7 @@ html.view-open { overflow: hidden; }
    height as a landing row) so they read as "more of the same" once scrolled to.
    Sits directly below the stage. */
 .more-grid {
+  isolation: isolate; /* its tiles' own layers (dates, static) stay under the stage, and so under an open write-up */
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: var(--grid-gap);
@@ -157,20 +185,14 @@ html.view-open { overflow: hidden; }
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  padding: 0;
-  border: none;
-  background: var(--bg);
+  background: none;
   color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 .more-tile--photo .tile-media {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
 }
 /* Not-yet-written-up stub (Trebuchet): the same column layout as a photo tile,
    but the media slot is an empty grey panel instead of a cover — so its caption
@@ -179,7 +201,7 @@ html.view-open { overflow: hidden; }
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  background: var(--bg);
+  background: none;
 }
 .more-tile--placeholder .tile-media {
   flex: 1;
@@ -210,14 +232,7 @@ html.view-open { overflow: hidden; }
   inset: 0;
   display: flex;
   flex-direction: column;
-  border: none;
-  margin: 0;
-  padding: 0;
-  background: var(--bg);
-  font: inherit;
   color: inherit;
-  text-align: left;
-  cursor: pointer;
   overflow: hidden;
 }
 
@@ -227,7 +242,6 @@ html.view-open { overflow: hidden; }
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
 }
 .tile-img {
   width: 100%;
@@ -236,17 +250,21 @@ html.view-open { overflow: hidden; }
   display: block;
 }
 /* Keyboard-focus outline on the openable project tiles (inset so it sits inside
-   the tile, clear of the grid gap). No hover outline — the tiles read as
-   clickable without the blue square on mouseover. */
-.tile--photo:focus-visible,
-.more-tile--photo:focus-visible {
-  outline: 2px solid var(--highlight);
-  outline-offset: -2px;
+   the tile, clear of the grid gap, and laid on top, as the photo would hide the
+   tile's own). No hover outline — the tiles read as clickable without the blue
+   square on mouseover. */
+:is(.tile--photo, .more-tile--photo):focus-visible { outline: none; }
+:is(.tile--photo, .more-tile--photo):focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4; /* over the date and the badge */
+  border: 2px solid var(--highlight);
 }
 
 /* About tile — a short bio in the landing's bottom-left cell. Static (not a
    button); styled in the body voice, scrolls if the copy ever overflows. */
-.tile--about { cursor: default; background: var(--bg); }
+.tile--about { cursor: default; }
 .about-card {
   flex: 1;
   min-height: 0;
@@ -319,6 +337,17 @@ html.view-open { overflow: hidden; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* On an upright tablet, or a phone on its side, the tiles are narrower but the
+   chips can't get any smaller, so the title does: to the size at which the
+   longest (Acrylic Sandwich Lamps) still shows whole. Where the tiles are short
+   as well, the bio shrinks a little too, so its last line isn't cut off. */
+@media (min-width: 681px) and (max-width: 860px) {
+  .tile-name { container-type: inline-size; gap: 0.25rem; }
+  .tile-title { font-size: clamp(0.5rem, 9.2cqi - 0.72rem, 0.85rem); align-self: center; }
+}
+@media (min-width: 681px) and (max-width: 860px) and (max-height: 58rem) {
+  .tile--about .about-body { font-size: min(1.05rem, 2vw); line-height: 1.4; }
+}
 /* Project-tag chip: a solid block with a white uppercase label on the tag
    colour, right-aligned on the caption line — blue = university, orange =
    personal. Lets both kinds of project share one page and still read apart. */
@@ -360,8 +389,7 @@ html.view-open { overflow: hidden; }
 /* Format chip — left of the stage chip, on the few projects that have one. */
 .tile-tag[data-format='design sprint'] { --tag-color: var(--tag-sprint); }
 /* "Under construction" ribbon — a top banner overlaid on any tile/section
-   that isn't finished yet. Tagged per-element in index.astro; only exploration
-   and the contact card currently go without one. */
+   that isn't finished yet (UNDER_CONSTRUCTION in Landing.astro). */
 .uc-badge {
   position: absolute;
   top: 0;
@@ -396,7 +424,6 @@ html.view-open { overflow: hidden; }
   grid-template-rows: 1fr 1fr;
   gap: var(--grid-gap);
   padding: 0 0 var(--cap);
-  background: transparent;
 }
 /* ── Essays card: the nav box's bottom-left cell ────────────────────────────
    Took over the slot the "more works" button held — it keeps the treatment the
@@ -423,20 +450,9 @@ html.view-open { overflow: hidden; }
   justify-content: flex-end;
   gap: 0.3rem;
   padding: clamp(0.5rem, 6cqi, 1.1rem);
-  margin: 0;
-  border: none;
-  background: var(--bg);
   box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
-  text-align: left;
-  cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
-}
-.nav-essays:hover,
-.nav-essays:focus-visible {
-  background: var(--body-color);
-  color: #fff;
-  outline: none;
 }
 .nav-essays-label {
   font-family: 'lores-9-plus-narrow', var(--nav-font);
@@ -475,9 +491,6 @@ html.view-open { overflow: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  margin: 0;
-  padding: 0;
   background: var(--body-color);
   color: #fff;
   cursor: pointer;
@@ -486,7 +499,6 @@ html.view-open { overflow: hidden; }
   min-height: 0;
   transition: background-color 0.2s ease;
 }
-.nav-mini:hover,
 .nav-mini:focus-visible {
   background: var(--highlight);
   outline: none;
@@ -517,15 +529,7 @@ html.view-open { overflow: hidden; }
 .nav-mini--anim {
   flex-direction: column;
   gap: 0.3em;
-  user-select: none;
   transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, opacity 0.2s ease;
-}
-/* Hover keeps the state colour — filling blue like its neighbours would read as
-   "off" (blue is what the old switch turned when it was off). It just dips, the
-   same nudge the old switch gave. */
-.nav-mini--anim:hover {
-  background: var(--body-color);
-  opacity: 0.9;
 }
 .nav-mini--anim:has(.anim-switch:focus-visible) {
   outline: 2px solid var(--highlight);
@@ -533,17 +537,14 @@ html.view-open { overflow: hidden; }
 }
 /* Off — a ghost: the page background, the darker grey on the rule and the word,
    the lighter one on the frozen invader. */
-.nav-mini--anim:has(.anim-switch:not(:checked)) {
-  background: var(--bg);
+html.reduce-motion .nav-mini--anim {
+  background: none;
   box-shadow: inset 0 0 0 1.5px #5c5c5c;
   color: #5c5c5c;
   opacity: 1;
 }
-.nav-mini--anim:has(.anim-switch:not(:checked)) .anim-invader { color: #b5b5b5; }
-.nav-mini--anim:has(.anim-switch:not(:checked)) .anim-invader i { animation: none; }
-/* Hovering it while off brings the invader up to the rule's grey — the only
-   hover the ghost gets, since the opacity dip above is cancelled here. */
-.nav-mini--anim:has(.anim-switch:not(:checked)):hover .anim-invader { color: #5c5c5c; }
+html.reduce-motion .nav-mini--anim .anim-invader { color: #b5b5b5; }
+html.reduce-motion .nav-mini--anim .anim-invader i { animation: none; }
 /* The checkbox itself: visually hidden, still focusable and still the thing
    screen readers and the keyboard operate. */
 .anim-switch { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
@@ -598,9 +599,10 @@ html.view-open { overflow: hidden; }
 
    Parked, it floats over the tiles it's describing — so it's lifted clear of
    the rest of the nav cell, which would otherwise scroll over the top of it
-   (the Essays card is `position: relative` and later in the source). 5 keeps it
-   under an open write-up (6) and under the fizzle overlays (4 per tile, 8 for
-   the stage), so it's still covered when a project opens. */
+   (the Essays card is `position: relative` and later in the source), and clear
+   of the static the tiles assemble out of (4). 5 also keeps it under an open
+   write-up (6) and the full-screen static (8), so it's still covered when a
+   project opens. */
 .tile--nav > .nav-desc-slot,
 .tile--nav > .nav-desc { grid-area: 1 / 1 / 2 / -1; }
 /* The panel leaves the grid flow when pinned, so the row below is placed
@@ -686,7 +688,6 @@ html.reduce-motion *::after {
    photo tile below it. */
 .tile--contact {
   cursor: default;
-  padding: 0;
   /* Lets the contact name size itself against the CELL width (cqi), not the
      viewport — see the 681–1024px rule below. Harmless elsewhere: the tile's
      width is already set by the grid, so containment changes nothing here. */
@@ -725,7 +726,8 @@ html.reduce-motion *::after {
   font-family: 'lores-9-plus-narrow', var(--nav-font);
   font-weight: 700;
   /* sized so the three lines fill the top half (bottom meets the bio bottom) */
-  font-size: clamp(1.6rem, 4.3vw, 3.75rem);
+  --size: clamp(1.6rem, 4.3vw, 3.75rem);
+  font-size: var(--size);
   line-height: 1.08;
   letter-spacing: -0.04em;
   color: var(--title-color);
@@ -757,7 +759,15 @@ html.reduce-motion *::after {
    against the CELL width (cqi) instead, so it always leaves room for the info
    column. Desktop (≥1025px) keeps the original viewport-based size untouched. */
 @media (min-width: 681px) and (max-width: 1024px) {
-  .contact-name { font-size: clamp(1.2rem, 11cqi, 2.6rem); }
+  .contact-name { --size: clamp(1.2rem, 11cqi, 2.6rem); }
+}
+@media (min-width: 681px) and (max-width: 750px) {
+  .contact-name { --size: 10cqi; } /* ...and for "Product Design" to stay on one line */
+}
+/* In a browser set to bigger text the list needs more room, so the name (4.8em
+   wide) gives it up. At the usual size this changes nothing. */
+@supports (width: 1cqi) {
+  @media (min-width: 681px) { .contact-name { font-size: min(var(--size), max(0.9rem, (100cqi - 6.25rem) / 4.8)); } }
 }
 
 /* Welcome note under the form — only laid out in the single-column (≤680px)
@@ -784,7 +794,8 @@ html.reduce-motion *::after {
   gap: clamp(0.35rem, 0.9vw, 0.55rem);
   min-height: 0;
 }
-.contact-honey { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.contact-honey,
+.contact-status { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .contact-email {
   flex: 0 0 auto;
   width: 100%;
@@ -852,10 +863,7 @@ html.reduce-motion *::after {
   padding: 0 0.9em;
   transition: background-color 0.5s ease, color 0.5s ease;
 }
-.contact-submit:hover,
-.contact-submit:focus-visible,
-.contact-submit[data-state='working'],
-.contact-submit[data-state='result'] {
+.contact-submit:is(:focus-visible, [data-state='working'], [data-state='result']) {
   background: var(--highlight);
   outline: none;
 }
@@ -886,66 +894,62 @@ html.reduce-motion *::after {
   opacity: 0.65;
 }
 
-/* ── Pixel dissolve overlay (built per tile by site.ts) ─────────────────────
-   A grid of background-coloured cells laid over a tile. Cells snap in (cover)
-   to dissolve the tile, or snap out (clear) to reveal it — no fade, just an
-   abrupt per-cell flicker — for a glitchy "corruption" look. Randomised
-   per-cell delays (set inline by JS) give the blocky stagger. The 1px
-   same-colour ring on each cell overlaps the CSS-grid's subpixel seams so no
-   thin grid-lines show through mid-animation. */
-.pixel-overlay {
+/* ── The pixel fizzle (site.ts) ─────────────────────────────────────────────
+   Static: a grid of flat, background-coloured cells laid over whatever is
+   changing, which snap on and off (no fade) for a glitchy "corruption" look. A
+   canvas with one pixel per cell, scaled up to fill the box it covers. */
+.fizzle {
   position: absolute;
   inset: 0;
   z-index: 4;
-  display: grid;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
   pointer-events: none;
 }
-.pixel-cell {
-  background: var(--bg);
-  box-shadow: 0 0 0 1px var(--bg);
-  opacity: 0;
-}
-/* The full-stage open/close fizzle (built on the stage itself, not a tile)
-   sits above the writeup but below the raised persisting cell, so the whole
-   page dissolves while the hero image + title stay put. */
-.stage > .pixel-overlay {
-  z-index: 8;
-}
+/* The one that opens and closes pages covers the screen, over everything. */
+.stage > .fizzle { position: fixed; z-index: 8; }
 
-/* ── Open state: the writeup fills the stage and fizzles in ──────────────────
-   A sticky scrolling-name BAR sits at the very top (the home control); below it
-   the body fills the stage, with the project's hero image floated into the
-   top-left and the copy wrapping around it. Bar + hero + copy all live inside
-   the masked write-up, so they fizzle in together as one page. */
+/* ── Open state: the write-up covers the screen ──────────────────────────────
+   A full-screen page over the grid, with its own scroll: the grid behind stays
+   exactly where it was, however far down it the visitor had got. A sticky
+   scrolling-name BAR sits at the very top (the home control); below it the body
+   fills the screen, with the project's hero image floated into the top-left and
+   the copy wrapping around it. Bar + hero + copy all live inside the write-up,
+   so they ripple in together as one page. */
 .writeups {
   display: contents;
 }
 .writeup {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 6;
-  display: block;
+  height: var(--screen);
   overflow-y: auto;
+  overscroll-behavior-y: contain; /* reaching its end mustn't scroll the page behind */
+  scroll-padding-top: calc(var(--marquee-h) + var(--grid-pad)); /* a link to a heading stops below the bar, not under it */
   background: var(--bg);
 }
-/* On a short screen the stage is taller than the window (see --stage-h) and page
-   scroll is locked while a view is open — so pin the write-up to the window's
-   height rather than the stage's, or its last stretch would sit below the fold
-   with no way to scroll to it. (Over-constrained with inset: 0, so `bottom` is
-   the declaration that gets dropped.) */
-.writeup { height: 100dvh; }
-/* !important so [hidden] always beats the display:block above — a closed
-   project must never stay visually stuck covering the stage. */
-.writeup[hidden] { display: none !important; }
+.writeup:has(.essay-back, .clip-themes) { scroll-padding-top: calc(var(--marquee-h) + var(--grid-pad) + 3rem); } /* ...and what sticks below that */
+/* It takes the keyboard when it opens (site.ts), which isn't worth a ring round
+   the whole screen. */
+.writeup:focus { outline: none; }
+.writeup-page {
+  position: relative; /* the texture fills it, and scrolls with it */
+  min-height: 100%;
+}
 .writeup-inner { padding: var(--grid-pad); }
 
 /* Project hero: the cover image floated into the top-left, copy wrapping around
-   it. JS sizes it to the top-left grid cell. */
+   it. It's the size of the top-left grid cell, so it lands where a tile would
+   (to the nearest pixel, which keeps the pixel type beside it crisp). */
 .wrap-hero {
   float: left;
+  width: calc((100% - 2 * var(--grid-gap)) / 3);
+  width: round((100% - 2 * var(--grid-gap)) / 3, 1px);
+  height: calc((var(--stage-h) - 2 * var(--grid-pad) - var(--grid-gap)) / 2);
   margin: 0 var(--grid-gap) var(--grid-gap) 0;
   overflow: hidden;
-  background: var(--bg);
 }
 .wrap-hero-img {
   display: block;
@@ -969,12 +973,18 @@ html.reduce-motion *::after {
   border-bottom: 1.5px solid var(--body-color);
   cursor: pointer;
 }
+/* Twelve copies of the name, sliding along by one of them and starting over:
+   enough to fill a screen 5,000px wide. */
 .writeup-bar-track {
   display: flex;
   flex: none;
   white-space: nowrap;
-  animation: marquee-scroll 130s linear infinite; /* 0.2x speed (was 26s) */
+  animation: marquee-scroll calc(130s / 7) linear infinite;
   will-change: transform;
+}
+.writeup-bar:focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: -2px;
 }
 .writeup-bar-item {
   font-family: 'lores-9-plus-narrow', var(--nav-font);
@@ -986,11 +996,7 @@ html.reduce-motion *::after {
   color: var(--title-color);
   padding: 0 0.55em;
 }
-.writeup-bar:hover .writeup-bar-item { color: var(--highlight); }
-/* Pause the scroll while the fizzle runs, so its repaints don't fight the
-   masked write-up's per-frame raster (keeps the fizzle smooth). */
-.stage.animating .writeup-bar-track { animation-play-state: paused; }
-@keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(calc(-100% / 12)); } }
 
 /* ── Project title: sits beside the hero at the top of an opened project ── */
 .writeup-title {
@@ -1111,20 +1117,9 @@ html.reduce-motion *::after {
   justify-content: space-between;
   gap: 1rem;
   padding: clamp(0.75rem, 6cqi, 1.25rem);
-  margin: 0;
-  border: none;
-  background: var(--bg);
   box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
-  text-align: left;
-  cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
-}
-.essay-tile:hover,
-.essay-tile:focus-visible {
-  background: var(--body-color);
-  color: #fff;
-  outline: none;
 }
 .essay-tile-title {
   font-family: 'lores-9-plus-narrow', var(--nav-font);
@@ -1162,21 +1157,23 @@ html.reduce-motion *::after {
   pointer-events: none;
 }
 .essay-back {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
   pointer-events: auto;
   font-family: var(--nav-font);
   font-weight: 700;
   font-size: clamp(0.7rem, 1.1vw, 0.9rem);
   text-transform: lowercase;
   padding: 0.45em 0.8em;
-  border: none;
   background: var(--bg);
   box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
-  cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
-.essay-back:hover,
-.essay-back:focus-visible {
+/* The outlined cards and buttons fill solid red under the pointer (see "Under
+   the pointer" at the end), or with the keyboard on them. */
+:is(.nav-essays, .essay-tile, .essay-back, .pin-pause):focus-visible {
   background: var(--body-color);
   color: #fff;
   outline: none;
@@ -1203,6 +1200,7 @@ html.reduce-motion *::after {
    words around them into big gaps, so set them ragged-right. */
 .essay-body li { text-align: left; overflow-wrap: anywhere; }
 .project-body img  { max-width: 100%; height: auto; display: block; margin: 1.5rem 0; cursor: zoom-in; }
+.project-body img:focus-visible { outline: 2px solid var(--highlight); outline-offset: -2px; } /* inside its edge, or a carousel would cut it off */
 
 /* ── CV page ───────────────────────────────────────────────────────────────
    A prominent download button at the top, then the rendered CV pages (so it
@@ -1224,7 +1222,6 @@ html.reduce-motion *::after {
   text-decoration: none;
   transition: background-color 0.2s ease;
 }
-.project-body a.cv-download:hover,
 .project-body a.cv-download:focus-visible {
   background: var(--highlight);
   outline: none;
@@ -1239,7 +1236,7 @@ html.reduce-motion *::after {
   stroke-linejoin: round;
 }
 .project-body img.cv-page {
-  max-width: 720px;
+  max-width: min(100%, 720px);
   margin: 0 auto var(--gap-sm);
   border: 1.5px solid var(--body-color);
 }
@@ -1520,8 +1517,7 @@ html.reduce-motion *::after {
 }
 .clip-theme:last-child { box-shadow: inset 1.5px 0 0 var(--title-color), inset -1.5px 0 0 var(--title-color), inset 0 1.5px 0 var(--title-color), inset 0 -1.5px 0 var(--title-color); }
 .clip-theme input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-.clip-theme:hover { color: var(--highlight); }
-.clip-theme:has(input:checked) { background: var(--title-color); color: #fff; }
+.clip-theme.on { background: var(--title-color); color: #fff; }
 .clip-theme:has(input:focus-visible) { outline: 2px solid var(--highlight); outline-offset: -5px; }
 /* A small swatch of each theme's own colours (from Panopsis's theme files). */
 .clip-sw {
@@ -1542,7 +1538,7 @@ html.reduce-motion *::after {
   gap: var(--gap-sm);
 }
 .pin-step {
-  min-height: calc(100dvh - var(--pin-top));
+  min-height: calc(var(--screen) - var(--pin-top));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1554,14 +1550,14 @@ html.reduce-motion *::after {
 .pin-window {
   position: sticky;
   top: var(--pin-top);
-  height: calc(100dvh - var(--pin-top));
+  height: calc(var(--screen) - var(--pin-top));
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
 /* As wide as the column allows, but never so tall that the bar below it
    leaves the screen. 1120 × 760 is the recordings' own shape. */
-.pin-window > * { width: min(100%, calc((100dvh - var(--pin-top) - 3.4rem) * 1120 / 760)); }
+.pin-window > * { width: min(100%, calc((var(--screen) - var(--pin-top) - 3.4rem) * 1120 / 760)); }
 .pin-frame {
   position: relative;
   aspect-ratio: 1120 / 760;
@@ -1608,14 +1604,12 @@ html.reduce-motion *::after {
   text-transform: lowercase;
   padding: 0.45em 0.8em;
   border: none;
-  background: var(--bg);
+  background: none;
   box-shadow: inset 0 0 0 1.5px var(--title-color);
   color: var(--title-color);
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
-.pin-pause:hover,
-.pin-pause:focus-visible { background: var(--title-color); color: #fff; outline: none; }
 /* The inline clip in each step is the phone's; the window is the desktop's. */
 .pin-clip { display: none; }
 /* Reduced motion: no clip plays, so there is nothing to pause. */
@@ -1631,7 +1625,7 @@ html.reduce-motion .pin-pause { display: none; }
 }
 
 @media (max-width: 680px) {
-  .clip-themes { width: 100%; }
+  .clip-themes { width: 100%; font-size: min(0.7rem, 4vw); }
   .clip-theme { flex: 1 1 0; justify-content: center; gap: 0.3em; height: 2.7em; padding: 0 0.3em; }
   .pin { display: block; }
   .pin-window { display: none; }
@@ -1747,7 +1741,7 @@ html.reduce-motion .carousel-track { transition: none; }
   justify-content: center;
   transition: background 0.15s ease;
 }
-.carousel-btn:hover { background: var(--accent); }
+.carousel-btn:focus-visible { background: var(--accent); outline: none; }
 .carousel-prev { left: 0.4rem; }
 .carousel-next { right: 0.4rem; }
 .carousel-counter {
@@ -1773,10 +1767,11 @@ html.reduce-motion .carousel-track { transition: none; }
 }
 .lightbox-overlay[hidden] { display: none; }
 .lightbox-overlay.lb-open { animation: lb-in 0.18s ease both; }
-.lightbox-overlay.lb-out  { animation: lb-out 0.15s ease both; }
+.lightbox-overlay.lb-out  { animation: lb-out 0.15s ease both; pointer-events: none; }
+/* As big as the screen allows, up to its own size (its width attribute). */
 .lightbox-img {
-  max-width: min(90vw, 1200px); max-height: 90dvh;
-  object-fit: contain; display: block; pointer-events: none;
+  max-width: min(90vw, 1200px, 0.9 * var(--screen) * var(--ratio, 1)); height: auto;
+  display: block; pointer-events: none;
   box-shadow: 0 8px 48px rgba(0,0,0,0.5);
 }
 @keyframes lb-in  { from { opacity:0; transform:scale(0.97); } to { opacity:1; transform:scale(1); } }
@@ -1784,14 +1779,11 @@ html.reduce-motion .carousel-track { transition: none; }
 
 /* ════════════════════════════════════════════════════════════════════════════
    MOBILE / NARROW (≤ 680px)
-   The fixed 3×2 stage becomes a single-column, vertically-scrolling stack.
-   Tiles flow in the document (only the active page shows per cell, so relative
-   positioning gives each cell its own height). An opened project / CV shows as
-   a full-screen fixed overlay — opens are instant here (no radial fizzle, no
-   hero wrap; see compact() in site.ts).
+   The fixed 3×2 stage becomes a single-column, vertically-scrolling stack, its
+   tiles in normal flow. Opening a write-up is instant here (no fizzle; see
+   compact() in site.ts), and its hero is a full-width lead image.
    ════════════════════════════════════════════════════════════════════════════ */
 @media (max-width: 680px) {
-  .landing-page { height: auto; overflow-y: auto; overflow-x: hidden; }
   .stage { height: auto; min-height: 100svh; }
 
   .landing-grid {
@@ -1806,9 +1798,13 @@ html.reduce-motion .carousel-track { transition: none; }
   /* The about copy already shows as the welcome note under the contact form on
      mobile, so hide the dedicated about tile here to avoid the same words
      appearing twice. */
-  .cell:has(.tile--about) { display: none; }
+  .tile--about { display: none; }
+  .cell:has(.tile--about) { display: none; } /* ...and with it, the gap its cell would leave */
   .tile--nav { height: 88vw; padding-bottom: 0; }
   .more-tile { height: 52vw; }
+  /* On a phone set to bigger text, a long title takes a second line. */
+  .tile-name { flex-basis: auto; min-height: var(--cap); }
+  .tile-title { white-space: normal; }
 
   /* The nav cell has no caption band on mobile and the page already scrolls as a
      stack, so the scroll-hint chevron isn't needed. */
@@ -1824,11 +1820,17 @@ html.reduce-motion .carousel-track { transition: none; }
   /* gap = the smaller (message → welcome) spacing; the form gets an extra
      margin-top so the name → email gap above it reads larger, as in the mockup. */
   .contact-card { height: auto; gap: clamp(1.6rem, 5.5vw, 2.4rem); padding: 0.2rem 0 0.6rem; }
-  .contact-head { flex: 0 0 auto; }
+  .contact-head { flex: 0 0 auto; flex-wrap: wrap; }
   .contact-name { font-size: clamp(2.4rem, 9vw, 3.6rem); } /* hero-sized; shrinks with vw so name + info still fit side-by-side */
-  .contact-info { font-size: 0.82rem; } /* clamp would bottom out too small here */
+  .contact-info {
+    font-size: 0.82rem; /* clamp would bottom out too small here */
+    /* The room that's left beside the name. If that isn't enough even for its longest
+       word (on a phone set to bigger text), it goes underneath. */
+    width: min-content;
+    max-width: none;
+    flex-grow: 1;
+  }
   .contact-form { flex: 0 0 auto; gap: 0.55rem; margin-top: clamp(1.6rem, 5.5vw, 2.4rem); }
-  .contact-email, .contact-message { font-size: 0.92rem; } /* clamp bottoms out too small on a phone */
   .contact-message { height: clamp(150px, 30vw, 200px); flex: 0 0 auto; }
   .contact-welcome {
     display: flex;
@@ -1845,12 +1847,8 @@ html.reduce-motion .carousel-track { transition: none; }
     grid-auto-rows: 52vw;
   }
 
-  /* Opened project / CV: full-screen overlay above the stacked page. */
-  .writeup { position: fixed; z-index: 100; }
-  html.view-open .landing-page { overflow: hidden; }
-
   /* Hero becomes a full-width lead image (no float) on a phone. */
-  .wrap-hero { float: none; width: 100% !important; height: auto !important; margin: 0 0 1rem 0; }
+  .wrap-hero { float: none; width: 100%; height: auto; margin: 0 0 1rem 0; }
   .wrap-hero-img { height: auto; aspect-ratio: 3 / 2; }
 }
 
@@ -1862,44 +1860,111 @@ html.reduce-motion .carousel-track { transition: none; }
 }
 
 
-/* ── Page background texture ─────────────────────────────────────────────────
-   scripts/background.ts paints a drifting, dithered pixel-cloud texture onto
-   every surface that shows --bg (it adds .bg-surface to them, and .bg-texture
-   to <html>). --tex / --tex-size / --tex-top describe the drawn stretch of
-   page; --tx / --ty are each surface's own offset on its page, so the texture
-   lines up across surfaces and scrolls with the content. --tex-was and its
-   pair are the texture before that, painted underneath: if the browser isn't
-   ready to paint the new one yet, the old one shows instead of a blank flash.
-   Without the script (or WebGL) none of this applies and --bg stays flat.
-   The !importants are deliberate: this layer has to sit over every surface's
-   own `background: var(--bg)` shorthand, whatever its specificity.
-   They're all set on each surface itself and don't inherit. --tex changes 16
-   times a second; set once on <html> and inherited, every step restyled the
-   whole page, which held up frames enough to make the home bar's scrolling
-   name stutter. This way a step only restyles the ~20 surfaces. */
-@property --tex { syntax: '*'; inherits: false; }
-@property --tex-size { syntax: '*'; inherits: false; }
-@property --tex-top { syntax: '<number>'; inherits: false; initial-value: 0; }
-@property --tex-was { syntax: '*'; inherits: false; }
-@property --tex-was-size { syntax: '*'; inherits: false; }
-@property --tex-was-top { syntax: '<number>'; inherits: false; initial-value: 0; }
-@property --tx { syntax: '<number>'; inherits: false; initial-value: 0; }
-@property --ty { syntax: '<number>'; inherits: false; initial-value: 0; }
-.bg-surface {
-  background-image: var(--tex, none), var(--tex-was, none) !important;
-  background-size: var(--tex-size, auto), var(--tex-was-size, auto) !important;
-  background-repeat: no-repeat !important;
-  background-position:
-    calc(var(--tx) * -1px) calc((var(--tex-top, 0) - var(--ty)) * 1px),
-    calc(var(--tx) * -1px) calc((var(--tex-was-top, 0) - var(--ty)) * 1px) !important;
-  image-rendering: pixelated; /* crisp 4px blocks — reset for real images below */
+/* A phone zooms the page in on a text box whose type is under 16px, and doesn't
+   zoom back out. (Its width says it's a phone; or, held sideways, its height.) */
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  .contact-email, .contact-message { font-size: 1rem; }
 }
-/* A write-up scrolls inside itself: `local` makes its own background travel
-   with its content (offset 0 — it *is* the page). */
-.writeup.bg-surface { background-attachment: local !important; }
-.bg-surface :is(img, video, canvas, iframe) { image-rendering: auto; }
-/* Buttons that fill red on hover / focus, and the animations toggle while it's
-   on (red), drop the texture for their solid fill. (The text boxes need no rule:
-   they're see-through, so the contact card's texture shows behind them.) */
-:is(.essay-tile, .nav-essays, .essay-back, .pin-pause).bg-surface:is(:hover, :focus-visible),
-.nav-mini--anim.bg-surface:has(.anim-switch:checked) { background-image: none !important; }
+
+/* ── Under the pointer ───────────────────────────────────────────────────────
+   Every hover in one place, and only where the main input really can hover: on
+   a touch screen a tapped button would keep its hover colours until the next
+   tap somewhere else. */
+@media (hover: hover) {
+  :is(.nav-essays, .essay-tile, .essay-back, .pin-pause):hover {
+    background: var(--body-color);
+    color: #fff;
+  }
+  .nav-mini:hover,
+  .contact-submit:hover,
+  .project-body a.cv-download:hover { background: var(--highlight); }
+  .writeup-bar:hover .writeup-bar-item,
+  .clip-theme:not(.on):hover { color: var(--highlight); }
+  .carousel-btn:hover { background: var(--accent); }
+  /* The animations toggle keeps its state colour — filling blue like its
+     neighbours would read as "off" (blue is what the old switch turned when it
+     was off). It just dips, the same nudge the old switch gave. While it's off,
+     the ghost only brings its invader up to the rule's grey. */
+  .nav-mini--anim:hover {
+    background: var(--body-color);
+    opacity: 0.9;
+  }
+  html.reduce-motion .nav-mini--anim:hover .anim-invader { color: #5c5c5c; }
+  /* A back button that has filled red drops its patch of texture (below). */
+  .essay-back:hover > .tex { visibility: hidden; }
+}
+
+/* ── Page background texture ─────────────────────────────────────────────────
+   scripts/background.ts draws a drifting, dithered pixel-cloud texture behind
+   each page: a .tex layer under the document's content, and one under each open
+   write-up's. Everything on a page is see-through down to it, so the texture
+   runs unbroken behind it all and scrolls with it. The few boxes that float over
+   what's on a page (the home bar, the essay back button, the clips' theme box,
+   the pinned description panel) have to hide what passes under them, so they
+   stay opaque, and carry a .tex of their own: a patch of the page's.
+   Without the script (or WebGL) there are no .tex layers and --bg stays flat. */
+.tex {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+}
+.tex canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  image-rendering: pixelated; /* crisp 4px blocks */
+}
+/* In its place in the grid the description panel floats over nothing, so it's
+   see-through like everything else (and white where there's no texture). */
+html.bg-texture .nav-desc { background: none; }
+html.bg-texture .nav-desc.is-pinned { background: var(--bg); }
+.nav-desc:not(.is-pinned) > .tex { display: none; }
+.essay-back > .tex { inset: 1.5px; } /* inside its red rule */
+.essay-back:focus-visible > .tex { visibility: hidden; }
+
+/* Safari 15, the newest that an old iPad or iPhone can have, doesn't know the units
+   for sizing things by their container (cqi). There they go by the window instead. */
+@supports not (width: 1cqi) {
+  .nav-essays { padding: 0.7rem; }
+  .nav-essays-label { font-size: clamp(1rem, 2.9vw, 2.6rem); }
+  .nav-essays-hint { font-size: 0.75rem; }
+  .essay-tile { padding: 1rem; }
+  .essay-tile-title { font-size: 1.5rem; }
+  .essay-tile-meta { font-size: 0.8rem; }
+  @media (max-width: 680px) { .nav-essays-label { font-size: 9vw; } }
+  @media (min-width: 681px) and (max-width: 860px) { .tile-title { font-size: clamp(0.5rem, 2.85vw - 0.72rem, 0.85rem); } }
+  @media (min-width: 681px) and (max-width: 1024px) { .contact-name { font-size: 3.2vw; } }
+}
+
+/* ── On paper ────────────────────────────────────────────────────────────────
+   Whatever's open, all of it and nothing else. (A write-up is a screen with its
+   own scroll, so left to itself only the part on show would print, with the
+   grid behind it over the top.) */
+@media print {
+  .tex, .fizzle, .essay-back-wrap, .cv-download, .carousel-btn, .carousel-counter,
+  .clip-themes, .pin-window, .pin-clip,
+  html.view-open :is(.landing-grid, .more-grid) { display: none !important; }
+  .landing-page, .writeup { background: none; }
+  .landing-page { min-height: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  html:not(.view-open) .landing-page:has(> .stage) { zoom: 0.5; } /* the grid needs a screen's worth of room */
+  .contact-name { font-size: 11cqi; }
+  html.view-open { overflow: visible; }
+  html.view-open .stage, .writeup { position: static; height: auto; overflow: visible; }
+  /* The home bar becomes a letterhead: the name once, standing still. */
+  .writeup-bar { position: static; background: none; }
+  .writeup-bar-track { animation: none; }
+  .writeup-bar-item + .writeup-bar-item { display: none; }
+  /* Every slide of a carousel, two to a row. */
+  .carousel-track { flex-wrap: wrap; height: auto !important; overflow: visible; }
+  .carousel-slide { flex: 0 0 50%; }
+  .pin { display: block; }
+  .pin-step { min-height: 0; margin-top: var(--gap-sm); }
+  .proj-split .proj-split-img { height: 16rem; }
+  .project-body { --gap-sm: 1.25rem; --gap-lg: 3rem; }
+  .project-body h2 { display: block; width: fit-content; }
+  .project-body :is(h2, h3) { break-after: avoid; }
+  .project-body :is(img, li) { break-inside: avoid; }
+}

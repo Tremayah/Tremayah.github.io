@@ -1,244 +1,800 @@
 /* ============================================================================
    Single-page portfolio behaviour.
 
-   The whole site is one page (index.astro): a 3×2 grid of tiles with every
-   opened view's writeup embedded and hidden. This script drives:
-     • the pixel fizzle (radial static ring + masked reveal — the corruption look)
-     • the load-in (tiles assemble from background pixels)
-     • opening a project — everything fizzles, the hero lands top-left and the
-       copy wraps around it; a sticky scrolling-name home bar tops the page
-     • closing (click the home bar, anywhere off a link/image, or Escape)
-     • "more works": free page scroll (no buttons — the page just scrolls)
+   The whole site is one page (Landing.astro): a 3×2 grid of tiles, the "more
+   works" tiles below it, and every write-up embedded and hidden. This script
+   drives:
+     • the pixel fizzle, and the load-in (tiles assemble out of static)
+     • opening, swapping and closing write-ups, in step with the browser's
+       history: every "page change" is a real entry with a real address
      • the hover description panel (pinned on screen so it serves the tiles
        below the fold too), the animations toggle, the contact form's AJAX
-       submit, carousels and the lightbox
+       submit, carousels, the lightbox and the pinned window of app clips
    ========================================================================== */
+import { FACES } from '../type';
 
-/* ── Pixel dissolve / reveal ──────────────────────────────────────────────
-   Each tile gets an overlay grid of background-coloured cells. Fading the
-   cells in covers (dissolves) the tile; fading them out reveals it. Per-cell
-   random delays give the blocky corruption look. */
-const PX = 22; // approx pixel-cell size — smaller = finer-grained (but heavier) corruption
+const root = document.documentElement;
+const all = <T extends HTMLElement>(sel: string, from: ParentNode = document): T[] =>
+  Array.from(from.querySelectorAll<T>(sel));
+/* The nearest one around where something happened. (Not everything happens to an
+   element: dragging selected words starts from the text itself.) */
+const around = <T extends HTMLElement>(e: Event, sel: string): T | null =>
+  (e.target instanceof Element ? e.target.closest<T>(sel) : null);
 
-function ensureOverlay(tile: HTMLElement): HTMLElement[] {
-  const w = tile.clientWidth;
-  const h = tile.clientHeight;
-  const cols = Math.max(1, Math.round(w / PX));
-  const rows = Math.max(1, Math.round(h / PX));
-  let overlay = tile.querySelector<HTMLElement>(':scope > .pixel-overlay');
-  if (overlay && overlay.dataset.cols === String(cols) && overlay.dataset.rows === String(rows)) {
-    return Array.from(overlay.children) as HTMLElement[];
-  }
-  overlay?.remove();
-  overlay = document.createElement('div');
-  overlay.className = 'pixel-overlay';
-  overlay.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-  overlay.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
-  overlay.dataset.cols = String(cols);
-  overlay.dataset.rows = String(rows);
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < cols * rows; i++) {
-    const c = document.createElement('div');
-    c.className = 'pixel-cell';
-    frag.appendChild(c);
-  }
-  overlay.appendChild(frag);
-  tile.appendChild(overlay);
-  return Array.from(overlay.children) as HTMLElement[];
-}
+/* ── When not to animate ──────────────────────────────────────────────────
+   Animations off (the toggle, or prefers-reduced-motion), a narrow screen (the
+   grid is a stacked scroller there, and an opened project simply covers it), or
+   a swipe back that the browser has already animated itself: every page change
+   then jumps straight to its end state. */
+const reduced = (): boolean => root.classList.contains('reduce-motion');
+const narrow = window.matchMedia('(max-width: 680px)');
+const compact = (): boolean => narrow.matches;
+let swiped = false;
+const still = (): boolean => reduced() || compact() || swiped;
 
-const STAGGER = 220; // ms spread of the pager / load-in fizzle
-const BUCKETS = 18;  // stagger granularity — cells pop in this many waves
+/* ── The pixel fizzle ─────────────────────────────────────────────────────
+   Pages change under static: a grid of flat, background-coloured cells that
+   snap on and off, never fading, for a blocky corruption look. It comes in two
+   shapes. The RIPPLE opens a page: a ragged ring of static travels out from the
+   click, with the new page showing inside it and the old one still outside. The
+   WASH covers its whole box in random waves, swaps what's underneath, and clears
+   the same way: going home, changing clip in the pinned window, and (its second
+   half only) the load-in.
+
+   Each layer of static is one small <canvas>, one canvas pixel per cell, blown
+   up with `image-rendering: pixelated`. So a frame of it costs next to nothing
+   however much it covers, and it leaves the page once it has played. */
+const PX = 22; // approx cell size, px: smaller = finer-grained corruption
+const SPREAD = 440; // ripple: ms for its front to travel from the click to the far corner
+const HOLD = 80; // ripple: ms a cell stays static (the width of the ring)
+const JITTER = 25; // ripple: ± ms per cell, so the front stays ragged
+const STAGGER = 220; // wash: ms to cover its box, and again to clear it
+const BUCKETS = 18; // wash: how many random waves that takes
+const LAG = 48; // the most ms one frame may move the clock on (see play)
+const HURRY = 3; // how many times faster it runs once there's somewhere else to go (see change)
 
 type Point = { x: number; y: number };
+type Size = { w: number; h: number };
+type Static = {
+  el: HTMLCanvasElement;
+  cols: number;
+  rows: number;
+  /* Shows exactly the cells `on` says yes to. */
+  draw(on: (cell: number) => boolean): void;
+};
 
-// Random-bucket fizzle, used by the "more works" pager and the load-in: cells
-// snap (no fade) in BUCKETS random waves over STAGGER ms — a blocky glitch the
-// same in both directions. (The project open/close uses runStageWave instead,
-// for a slower radial ripple.) setTimeout (not rAF) keeps it running in
-// backgrounded tabs.
-function pixelate(host: HTMLElement, cover: boolean, instant = false): Promise<void> {
-  const cells = ensureOverlay(host);
-  const target = cover ? '1' : '0';
+/* The page's background as one canvas pixel (its bytes run red, green, blue, alpha).
+   Asked for each time: an extension may have made the page dark. */
+function ink(): number {
+  const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g) ?? [250, 250, 250];
+  return new Uint32Array(Uint8Array.of(+r, +g, +b, 255).buffer)[0];
+}
 
-  if (instant) {
-    cells.forEach((c) => { c.style.transition = 'none'; c.style.opacity = target; });
-    return Promise.resolve();
-  }
+const sizeOf = (el: HTMLElement): Size => ({ w: el.clientWidth, h: el.clientHeight });
+/* What's on screen: the ripple, and the wash that goes home, cover this. */
+const screen = (): Size => ({ w: root.clientWidth, h: window.innerHeight });
 
+function layStatic(host: HTMLElement, { w, h }: Size): Static {
+  const cols = Math.max(1, Math.round(w / PX));
+  const rows = Math.max(1, Math.round(h / PX));
+  const el = document.createElement('canvas');
+  el.className = 'fizzle';
+  el.width = cols;
+  el.height = rows;
+  const ctx = el.getContext('2d'); // (nothing, if a privacy extension blocks canvases: pages still change, without the static)
+  const cells = new Uint32Array(cols * rows);
+  const image = new ImageData(new Uint8ClampedArray(cells.buffer), cols, rows);
+  const bg = ink();
+  host.append(el);
+  return {
+    el,
+    cols,
+    rows,
+    draw(on) {
+      for (let i = 0; i < cells.length; i++) cells[i] = on(i) ? bg : 0;
+      ctx?.putImageData(image, 0, 0);
+    },
+  };
+}
+
+/* Calls frame(ms) once per screen refresh up to `total`, and always finishes on
+   exactly `total`. A slow frame (an opened page being laid out and painted for
+   the first time) moves the clock on by LAG at most, so the fizzle waits for it
+   rather than skipping ahead. A tab in the background gets no refreshes, so
+   leaving it jumps to the end; the timer is in case they stop some other way. */
+function play(total: number, frame: (ms: number) => void): Promise<void> {
   return new Promise((resolve) => {
-    const groups: HTMLElement[][] = Array.from({ length: BUCKETS }, () => []);
-    cells.forEach((c) => {
-      c.style.transition = 'none';
-      groups[(Math.random() * BUCKETS) | 0].push(c);
-    });
-    const step = STAGGER / BUCKETS;
-    groups.forEach((group, i) => {
-      setTimeout(() => { for (const c of group) c.style.opacity = target; }, i * step);
-    });
-    setTimeout(resolve, STAGGER + 40);
+    let ms = 0;
+    let last = 0;
+    let next = 0;
+    const end = (): void => {
+      cancelAnimationFrame(next);
+      clearTimeout(bail);
+      document.removeEventListener('visibilitychange', end);
+      frame(total);
+      resolve();
+    };
+    const tick = (now: number): void => {
+      ms += (last ? Math.min(now - last, LAG) : 16) * (hurry ? HURRY : 1);
+      last = now;
+      if (ms >= total) { end(); return; }
+      frame(ms);
+      next = requestAnimationFrame(tick);
+    };
+    const bail = setTimeout(end, total * 4 + 500);
+    document.addEventListener('visibilitychange', end);
+    if (document.hidden) end();
+    else next = requestAnimationFrame(tick);
   });
 }
-const reveal = (t: HTMLElement) => pixelate(t, false);
 
-/* ── Carousels (inside writeups) ─────────────────────────────────────────── */
-function initCarousels(root: ParentNode): void {
-  root.querySelectorAll<HTMLElement>('.carousel').forEach((car) => {
-    if (car.dataset.carInit) return;
-    const imgs = Array.from(car.querySelectorAll<HTMLImageElement>(':scope > img'));
-    if (imgs.length === 0) return;
-    car.dataset.carInit = '1';
-    const track = document.createElement('div');
-    track.className = 'carousel-track';
-    imgs.forEach((img) => {
-      const slide = document.createElement('div');
-      slide.className = 'carousel-slide';
-      slide.appendChild(img);
-      track.appendChild(slide);
-    });
-    car.appendChild(track);
-    const mkBtn = (cls: string, label: string, glyph: string) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `carousel-btn ${cls}`;
-      b.setAttribute('aria-label', label);
-      b.textContent = glyph;
-      return b;
-    };
-    const prev = mkBtn('carousel-prev', 'Previous image', '‹');
-    const next = mkBtn('carousel-next', 'Next image', '›');
-    const counter = document.createElement('div');
-    counter.className = 'carousel-counter';
-    counter.textContent = `1 / ${imgs.length}`;
-    car.append(prev, next, counter);
-    let idx = 0;
-    // Images can have different aspect ratios, so the track hugs the height of
-    // the current slide (CSS animates the change) — every image shows whole,
-    // uncropped, instead of being cover-cropped to a fixed box.
-    const sizeTrack = (): void => {
-      const h = imgs[idx]?.getBoundingClientRect().height ?? 0;
-      if (h > 0) track.style.height = `${h}px`;
-    };
-    const go = (i: number) => {
-      idx = (i + imgs.length) % imgs.length;
-      track.scrollTo({ left: track.clientWidth * idx, behavior: reduced() ? 'auto' : 'smooth' });
-      counter.textContent = `${idx + 1} / ${imgs.length}`;
-      sizeTrack();
-    };
-    prev.addEventListener('click', (e) => { e.stopPropagation(); go(idx - 1); });
-    next.addEventListener('click', (e) => { e.stopPropagation(); go(idx + 1); });
-    // Size to the first slide now and re-measure as images finish loading
-    // (lazy ones report 0 height until then) and when the viewport reflows.
-    imgs.forEach((img) => {
-      if (!img.complete) img.addEventListener('load', () => { if (imgs[idx] === img) sizeTrack(); }, { once: true });
-    });
-    sizeTrack();
-    window.addEventListener('resize', sizeTrack);
+/* The ripple. The new page lies over the old one, let through inside a circle
+   that follows the ring half a HOLD behind its front, so the circle's smooth
+   edge is always hidden under static. */
+async function ripple(from: Point, id: string, arrive: () => void): Promise<void> {
+  const page = pages.get(id)!;
+  page.style.clipPath = 'circle(0)'; // none of it shows until the ring has passed
+  const { w, h } = screen();
+  const ring = layStatic(stage, { w, h });
+  const far = Math.hypot(Math.max(from.x, w - from.x), Math.max(from.y, h - from.y)) || 1;
+  const at = new Float32Array(ring.cols * ring.rows);
+  for (let i = 0; i < at.length; i++) {
+    const x = (((i % ring.cols) + 0.5) / ring.cols) * w;
+    const y = ((Math.floor(i / ring.cols) + 0.5) / ring.rows) * h;
+    at[i] = (Math.hypot(x - from.x, y - from.y) / far) * SPREAD + (Math.random() * 2 - 1) * JITTER;
+  }
+  arrive();
+  await play(SPREAD + JITTER + HOLD, (ms) => {
+    ring.draw((i) => ms >= at[i] && ms < at[i] + HOLD);
+    const r = Math.max(0, (ms - HOLD / 2) / SPREAD) * far;
+    page.style.clipPath = `circle(${r}px at ${from.x}px ${from.y}px)`;
   });
+  page.style.clipPath = '';
+  ring.el.remove();
+}
+
+/* The wash, in its two halves. */
+function scatter(s: Static): Float32Array {
+  return new Float32Array(s.cols * s.rows).map(() => Math.floor(Math.random() * BUCKETS) * (STAGGER / BUCKETS));
+}
+async function cover(s: Static): Promise<void> {
+  const at = scatter(s);
+  await play(STAGGER, (ms) => s.draw((i) => at[i] <= ms));
+}
+async function clear(s: Static): Promise<void> {
+  const at = scatter(s);
+  if (!reduced()) await play(STAGGER, (ms) => s.draw((i) => at[i] > ms));
+  s.el.remove();
+}
+async function wash(host: HTMLElement, size: Size, swap: () => void): Promise<void> {
+  const s = layStatic(host, size);
+  await cover(s);
+  swap(); // fully covered: nothing underneath can be seen changing
+  await clear(s);
+}
+
+/* ── Which page is showing ────────────────────────────────────────────────
+   The browser's history is the record of where the visitor is, and the page on
+   screen follows it. Every write-up opened adds an entry with its own address,
+   so Back, Forward, bookmarks and shared links all work; and every way of
+   leaving one (the home bar, Escape, clicking off it, Back) is a step back
+   through the same entries, which is why they all look the same.
+
+   The site isn't deep: a write-up is one step above home. The exception is an
+   essay opened from the Essays page, which sits a second step up (`parent`), so
+   Back goes essay → Essays → home, and the home bar takes both at once. */
+type Away = { home: false; view: 'project' | 'cv'; id?: string; parent?: string };
+
+let stage: HTMLElement;
+const pages = new Map<string, HTMLElement>(); // every write-up, by id
+let openId: string | null = null; // the one showing (null: the home grid)
+let busy = false; // a page change is under way
+let hurry = false; // ...and there's already somewhere else to go after it
+let next: HTMLAnchorElement | null = null; // a link clicked meanwhile
+const openers = new Map<string | null, HTMLElement>(); // by page: the tile the keyboard left it from
+
+/* How far down each page was (null: home), for Back and Forward. A reload keeps them. */
+const places = ((): Map<string | null, number> => {
+  try { return new Map(JSON.parse(sessionStorage.getItem('places') ?? '[]')); } catch { return new Map(); }
+})();
+function keepPlaces(): void {
+  places.set(null, window.scrollY);
+  if (openId) places.set(openId, pages.get(openId)!.scrollTop);
+  try { sessionStorage.setItem('places', JSON.stringify([...places])); } catch { /* storage is blocked: a reload starts at the top */ }
+}
+
+const away = (): Away | null => (history.state?.home === false ? history.state : null);
+function wanted(): string | null {
+  const state = away();
+  const id = state && (state.view === 'cv' ? 'cv' : state.id);
+  return id && pages.has(id) ? id : null;
+}
+
+/* Keep the tab title in step with what's open, so moving around in-app matches
+   the per-project <title> the /p/ pages ship. */
+const SITE_TITLE = 'Raphael Murray-Browne';
+// Home's own title (index.astro) leads with the site name, Tremayah, so Google's
+// site-name check sees it on the home page (see LandingLayout's structured data).
+const HOME_TITLE = `Tremayah — ${SITE_TITLE}`;
+
+function show(id: string, y = 0): void {
+  const page = layOut(id);
+  if (y) page.scrollTop = y;
+  openId = id;
+  turned = performance.now();
+  const name = page.querySelector('.writeup-title')?.textContent?.trim();
+  document.title = name ? `${name} — ${SITE_TITLE}` : HOME_TITLE;
+  clipsShown(page);
+}
+/* Puts a write-up on the page. Its pictures come in several widths (see
+   scripts/pictures.mjs), and the browser has to pick before it knows how much
+   room each one gets; so the first time, now there's a layout to measure, tell
+   it, and one in a column isn't fetched at full-screen size. (The other half of
+   `sizes` is for the window being resized after that, to either layout.)
+   They can be tabbed to as well, and enlarged from there (see onKeydown). */
+function layOut(id: string): HTMLElement {
+  const page = pages.get(id)!;
+  page.hidden = false;
+  if ('sized' in page.dataset) return page;
+  page.dataset.sized = '';
+  all<HTMLImageElement>('.project-body img:not([alt=""])', page).forEach((img) => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+  });
+  const waiting = all<HTMLImageElement>('.project-body img[srcset][loading="lazy"]', page);
+  const widths = waiting.map((img) => img.clientWidth);
+  waiting.forEach((img, i) => {
+    if (!widths[i]) return;
+    const share = `${Math.ceil((100 * widths[i]) / window.innerWidth)}vw`;
+    img.sizes = compact() ? `${narrow.media} ${share}, 100vw` : `${narrow.media} 100vw, max(${share}, ${widths[i]}px)`;
+  });
+  return page;
+}
+function hide(id: string | null): void {
+  const page = id && pages.get(id);
+  if (!page) return;
+  places.set(id, page.scrollTop);
+  page.scrollTop = 0; // it opens at its top next time (unless by Back or Forward)
+  clipsHidden(page);
+  page.hidden = true;
+}
+
+/* The page behind keeps its place while a write-up covers it, so closing lands
+   the visitor back where they were. Where scrollbars take up room, hiding the
+   page's own would shift the grid along: --scrollbar holds that gap open. */
+function lockScroll(on: boolean): void {
+  if (on) root.style.setProperty('--scrollbar', `${Math.max(0, window.innerWidth - root.clientWidth)}px`);
+  root.classList.toggle('view-open', on);
+}
+/* ...and what it covers can't be tabbed to, or read out. */
+function setBehind(on: boolean): void {
+  all('.landing-grid, .more-grid').forEach((el) => { el.inert = on; });
+}
+
+/* Every page change runs through here, one at a time: this is what keeps the
+   fizzle robust under rapid clicks. Go somewhere else meanwhile, with a click or
+   Back or Forward, and the static hurries out of the way to take you there. */
+async function change(work: () => Promise<void> | void): Promise<void> {
+  busy = true;
+  hurry = !!next;
+  closeLightbox();
+  findLost();
+  root.classList.add('fizzing');
+  try {
+    await work();
+  } finally {
+    root.classList.remove('fizzing');
+    busy = hurry = swiped = false;
+    settle();
+  }
+  sync(); // (not if that failed, or it could go round and round for ever)
+  if (next && !busy) { // (busy again: it was clicked after pressing Back, so that goes first)
+    const link = next;
+    next = null;
+    follow(link);
+  }
+}
+
+/* Once a page has arrived, the keyboard goes with it: Space and the arrows
+   scroll a write-up, and coming back to a page returns to the tile that was
+   opened from it. */
+function settle(): void {
+  const page = openId ? pages.get(openId) : null;
+  setBehind(!!page);
+  const from = openers.get(openId);
+  if (from) { from.focus({ preventScroll: true }); setDesc(from); }
+  else if (page && !page.contains(document.activeElement)) page.focus({ preventScroll: true });
+  if (!page) openers.clear();
+  else openers.delete(openId);
+  const clips = page && clipSets.get(page);
+  if (clips) refreshClips(clips); // they hold off playing during the fizzle
+  if (page) fetchRest(page);
+}
+
+const openView = (id: string, from: Point, y?: number): Promise<void> => change(async () => {
+  const arrive = (): void => { lockScroll(true); show(id, y); };
+  if (still()) arrive();
+  else await ripple(from, id, arrive);
+});
+
+/* One write-up for another: the Essays page ⇄ an essay. From a click the new one
+   ripples in over the old, like opening a project; by Back or Forward it's the
+   wash, like going home. */
+const swapView = (id: string, from: Point | null, y?: number): Promise<void> => change(async () => {
+  const old = openId;
+  if (still()) { show(id, y); hide(old); return; }
+  if (!from) { await wash(stage, screen(), () => { hide(old); show(id, y); }); return; }
+  const page = pages.get(id)!;
+  page.style.zIndex = '7'; // over the page it's replacing (6), under the static (8)
+  await ripple(from, id, () => show(id, y));
+  page.style.zIndex = '';
+  hide(old);
+});
+
+const closeView = (): Promise<void> => change(async () => {
+  fetchTiles();
+  const swap = (): void => {
+    hide(openId);
+    openId = null;
+    turned = performance.now();
+    document.title = HOME_TITLE;
+    setBehind(false);
+    lockScroll(false);
+    if (!reduced()) all<HTMLImageElement>('.tile-img').filter((img) => !img.complete).forEach(holdPlace);
+  };
+  if (still()) { swap(); return; }
+  await wash(stage, screen(), swap);
+});
+
+/* Brings the screen into line with the history entry we're on. */
+function sync(): void {
+  if (busy) { hurry = true; next = null; return; } // whichever came last wins
+  const id = wanted();
+  if (id === openId) return;
+  if (!id) { closeView(); return; }
+  if (openId) { swapView(id, null, places.get(id)); return; }
+  openView(id, middle(), places.get(id));
+}
+const middle = (): Point => { const { w, h } = screen(); return { x: w / 2, y: h / 2 }; };
+
+/* Opening one from a click. The ripple starts in the middle of whatever part of
+   the tile is on screen. */
+function originOf(el: HTMLElement): Point {
+  if (!el.getClientRects().length) return middle(); // its page has gone since it was clicked
+  const box = el.getBoundingClientRect();
+  const { w, h } = screen();
+  const mid = (a: number, b: number, max: number): number =>
+    (Math.min(Math.max(a, 0), max) + Math.min(Math.max(b, 0), max)) / 2;
+  return { x: mid(box.left, box.right, w), y: mid(box.top, box.bottom, h) };
+}
+const entry = (id: string, parent?: string): Away => ({ home: false, view: id === 'cv' ? 'cv' : 'project', id, parent });
+
+function open(id: string, from: HTMLElement): void {
+  if (busy || leaving || id === openId || !pages.has(id)) return;
+  const origin = originOf(from);
+  const go = (step: 'pushState' | 'replaceState', to: string, parent?: string): void =>
+    history[step](entry(to, parent), '', `/p/${to}/`);
+  const here = away();
+  const parent = id.includes('/') ? id.split('/')[0] : undefined; // an essay's: the Essays page
+  if (!parent || here?.parent === parent) go(here ? 'replaceState' : 'pushState', id, parent);
+  else {
+    // It goes on top of the Essays page. (Which it's nearly always clicked on, but
+    // that may have been left since: see `next`.)
+    if (openId !== parent) go(here ? 'replaceState' : 'pushState', parent);
+    go('pushState', id, parent);
+  }
+  if (openId) swapView(id, origin);
+  else openView(id, origin);
+}
+
+/* Leaving one. The step back arrives as a popstate, which does the rest; until
+   it does, a second click mustn't take another step (and leave the site). */
+let leaving = 0;
+function leave(home: boolean): void {
+  next = null;
+  const state = away();
+  if (!state || leaving) return;
+  leaving = window.setTimeout(() => { leaving = 0; }, 1000); // in case it never comes
+  history.go(home && state.parent ? -2 : -1);
+}
+
+function initHistory(initial: string | undefined, type: Promise<void>): void {
+  const returning = !!history.state; // a reload, or Back from another site
+  if (!initial) {
+    // The home grid: mark this entry as the base, whatever an older build left on
+    // it. A broken link lands here too (404.astro), and swaps its address for home's.
+    history.replaceState({ home: true }, '', location.pathname === '/' ? null : '/');
+  } else if (wanted() !== initial) {
+    // Arriving straight at /p/<id>/: put home (and an essay's Essays page)
+    // beneath it, so Back works as it would have from the grid. A reload is
+    // already marked, with those entries still beneath it, so it's left alone.
+    const here = location.href;
+    const parent = initial.includes('/') ? initial.split('/')[0] : undefined;
+    history.replaceState({ home: true }, '', '/');
+    if (parent) history.pushState(entry(parent), '', `/p/${parent}/`);
+    history.pushState(entry(initial, parent), '', here);
+  }
+
+  const moved = (e?: PopStateEvent & { hasUAVisualTransition?: boolean }): void => {
+    clearTimeout(leaving);
+    leaving = 0;
+    // A swipe: the browser has already slid one page across the other itself.
+    swiped = !!e?.hasUAVisualTransition;
+    sync();
+    if (!busy) swiped = false;
+  };
+  window.addEventListener('popstate', moved);
+  // Browsers from before 2023 hold that back until every last picture is in, and
+  // meanwhile nothing would close. So until then, look.
+  const looking = setInterval(() => {
+    if (document.readyState === 'complete') clearInterval(looking);
+    else if (!busy && wanted() !== openId) moved();
+  }, 100);
+
+  // Home's place is kept here too. Left to the browser, going Back or Forward would
+  // move the page behind mid-fizzle, so it only gets a say when there's no record
+  // (storage is blocked, or a phone threw the tab away and has forgotten).
+  const takeOver = (): void => { history.scrollRestoration = 'manual'; };
+  const putBack = (): void => { takeOver(); window.scrollTo(0, places.get(null)!); };
+  if (!returning) takeOver();
+  else if (places.has(null)) {
+    putBack();
+    // On a phone the contact card grows once its typeface is in. That place was taken
+    // with it grown, so Chrome mustn't scroll on to make up for the difference.
+    root.style.overflowAnchor = 'none';
+    type.then(() => wait(100)).then(() => { root.style.overflowAnchor = ''; });
+  } else window.addEventListener('load', () => setTimeout(takeOver));
+  const handOver = (): void => { history.scrollRestoration = 'auto'; keepPlaces(); };
+  window.addEventListener('pagehide', handOver);
+  document.addEventListener('visibilitychange', () => (document.hidden ? handOver() : takeOver()));
+  window.addEventListener('pageshow', (e) => { if (e.persisted) putBack(); });
+}
+
+/* ── Clicks and keys ──────────────────────────────────────────────────────
+   Everything that opens or leaves a page is a real link, so ⌘-click, middle
+   click and "copy link" work, and so does the site without this script. A plain
+   click on one is caught here and played as a page change instead. (Each has a
+   tabindex because Safari's Tab key passes over links without one.) */
+const linkOf = (e: Event): HTMLAnchorElement | null => around(e, '[data-open], [data-home], [data-back]');
+// Got to with the keyboard, rather than the mouse. (Safari before 15.4 can't say, and throws.)
+const byKeyboard = (el: Element): boolean => { try { return el.matches(':focus-visible'); } catch { return false; } };
+// ⌘ and friends mean something to the browser: a new tab, a download, the menu.
+const plain = (e: MouseEvent): boolean => !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+let selecting = false; // some text was selected when this click began
+const hasSelection = (): boolean => !(getSelection()?.isCollapsed ?? true);
+
+function onClick(e: MouseEvent): void {
+  const target = e.target as Element;
+  const link = linkOf(e);
+  if (link) {
+    if (!plain(e)) return;
+    e.preventDefault();
+    if (!busy) { follow(link); return; }
+    next = link.pathname === location.pathname ? null : link; // (null: we're on the way there already)
+    if (next) hurry = true;
+    return;
+  }
+
+  // Anywhere else on an open write-up goes home, unless it's something with a
+  // job of its own, or part of a page made for reading (data-no-click-close).
+  if (!openId || busy || !target.closest('.writeup')) return;
+  if (target.closest('a, button, label, input, .carousel-counter')) return;
+  const img = target.closest<HTMLImageElement>('.project-body img');
+  if (img) { openLightbox(img); return; }
+  if (target.closest('[data-no-click-close]')) return;
+  if (selecting || hasSelection()) return; // selecting text, or letting go of it
+  leave(true);
+}
+
+function follow(link: HTMLAnchorElement): void {
+  if ('home' in link.dataset) { leave(true); return; }
+  if ('back' in link.dataset) {
+    if (link.getClientRects().length) leave(false); // (or it's gone, along with the page it was on)
+    return;
+  }
+  if (byKeyboard(link)) openers.set(openId, link);
+  open(link.dataset.open!, link);
+}
+
+/* The second half of a double click (or tap) was meant for what the first half was
+   on. If that has gone by then it lands on whatever is there instead, and could shut
+   the page the first half opened, or open Instagram. So a click is dropped, before
+   anything hears of it, if the run of clicks it's part of began before things last
+   changed. (`detail` counts a mouse's clicks, but not a finger's taps, so for those
+   it goes by how near they are in time and place. A `detail` of 0 is the keyboard's.) */
+let turned = -Infinity; // when what's under the pointer last changed
+let began = 0; // when this run of clicks did
+let again = false; // the latest press isn't the first of its run
+let pressed = { at: -Infinity, x: 0, y: 0 }; // that press
+// (<=: a tap's press and click arrive together, within the one millisecond Safari's clock can tell.)
+const stray = (e: MouseEvent): boolean => again && e.detail > 0 && began <= turned && performance.now() - pressed.at < 1000;
+
+function onMousedown(e: MouseEvent): void {
+  const at = performance.now();
+  again = e.detail > 1 || (at - pressed.at < 350 && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 40);
+  if (!again) began = at;
+  pressed = { at, x: e.clientX, y: e.clientY };
+  if (stray(e)) e.preventDefault(); // or it would select a word, or put the keyboard in a box
+}
+function dropStray(e: MouseEvent): void {
+  if (!stray(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function onKeydown(e: KeyboardEvent): void {
+  const press = (e.key === 'Enter' || e.key === ' ') && !e.repeat;
+  if (lightbox?.classList.contains('lb-open')) {
+    if (press || e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+  } else if (press && e.target instanceof HTMLImageElement && byKeyboard(e.target)) {
+    e.preventDefault(); // Space would scroll
+    openLightbox(e.target);
+  } else if (e.key === 'Escape') leave(false); // one step: an essay goes back to the Essays page, the rest go home
+}
+
+/* Pressing the mouse on a tile lays its write-up out there and then, unseen, so
+   that's over with when the click lands a moment later and the ripple starts
+   without a hitch. Let go somewhere else and it's put away again. */
+function onPress(e: PointerEvent): void {
+  selecting = hasSelection();
+  const id = linkOf(e)?.dataset.open;
+  const page = id && pages.get(id);
+  if (!page || !page.hidden || e.pointerType !== 'mouse' || e.button || !plain(e) || busy || still()) return;
+  page.style.clipPath = 'circle(0)';
+  layOut(id);
+  const letGo = (): void => {
+    document.removeEventListener('pointerup', letGo);
+    document.removeEventListener('pointercancel', letGo);
+    setTimeout(() => { // the click, if there is one, comes first
+      if (openId === id) return;
+      page.hidden = true;
+      page.style.clipPath = '';
+    });
+  };
+  document.addEventListener('pointerup', letGo);
+  document.addEventListener('pointercancel', letGo);
+}
+
+/* Resting on a tile, or tabbing to it, gets its write-up's first pictures on
+   their way before the click. */
+function warm(e: Event): void {
+  const id = around(e, '[data-open]')?.dataset.open;
+  const page = id && pages.get(id);
+  if (!page || 'warm' in page.dataset) return;
+  page.dataset.warm = '';
+  all<HTMLImageElement>('img[loading="lazy"]', page).slice(0, 2).forEach((img) => { img.loading = 'eager'; });
+}
+
+/* Once a write-up is open, the rest of its pictures come in two at a time from
+   the top, so they're there by the time they're scrolled to (or printed). Not for
+   someone who's asked their browser to save data, though: they still get each one
+   as they reach it. */
+let firstPhotos: Promise<unknown> = Promise.resolve(); // the ones on screen as the site loaded: they go first
+async function fetchRest(page: HTMLElement): Promise<void> {
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  await firstPhotos;
+  const queue = all<HTMLImageElement>('img[loading="lazy"]', page).values();
+  const lane = async (): Promise<void> => {
+    for (const img of queue) {
+      if (page.hidden) return;
+      if (!img.clientWidth) continue; // not shown in this layout
+      img.loading = 'eager';
+      await answer(img);
+    }
+  };
+  await Promise.all([lane(), lane()]);
+  fetchTiles();
+}
+/* The home page's photos: the three at the top, then the rest. If the site was
+   come to at a write-up, they wait for its own pictures, or for it to be left. */
+let tiles: Promise<void> | undefined;
+const fetchTiles = (): Promise<void> => tiles ??= (async () => {
+  const fetchAll = (sel: string): Promise<void>[] =>
+    all<HTMLImageElement>(sel).map((img) => { img.loading = 'eager'; return answer(img); });
+  await Promise.race([Promise.all(fetchAll('.landing-grid .tile-img')), wait(PATIENCE)]);
+  root.classList.remove('photos-first');
+  fetchAll('.more-tile .tile-img');
+})();
+
+/* The page is never reloaded, so a picture lost to a bad connection would stay lost
+   for the whole visit. It gets a second go by itself, and nothing hears of the first.
+   If that fails too there's another at each page change, and when the connection's back. */
+const lost = new Set<HTMLImageElement>();
+const refetch = (img: HTMLImageElement): void => { if (img.isConnected && img.complete && !img.naturalWidth) img.src = img.src; };
+const findLost = (): void => lost.forEach((img) => { lost.delete(img); refetch(img); });
+function onLost(e: Event): void {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement)) return;
+  if ('retried' in img.dataset) { lost.add(img); return; }
+  img.dataset.retried = '';
+  e.stopPropagation();
+  setTimeout(refetch, 1000, img);
+}
+function initLost(): void {
+  document.addEventListener('error', onLost, true);
+  window.addEventListener('online', findLost);
+  all<HTMLImageElement>('img:not([loading="lazy"])').forEach(refetch); // any that failed before this was listening
+}
+/* The lighter copies of the pictures (scripts/pictures.mjs) are WebP, which Safari can't
+   show on a Mac from before macOS 11. If one pixel of it won't load, it's the originals. */
+function initWebp(): void {
+  const pixel = new Image();
+  pixel.addEventListener('error', () => all('img[srcset]').forEach((img) => img.removeAttribute('srcset')));
+  pixel.src = 'data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEADMDOJaQAA3AA/uuuAAA=';
+}
+
+/* ── Carousels (inside write-ups) ─────────────────────────────────────────
+   A scroll-snap strip, so it can be swiped or scrolled as well as stepped
+   through with the buttons. Pictures can have different shapes, so the strip
+   takes the height of the one showing (CSS animates the change): every image
+   shows whole, uncropped. */
+function initCarousel(car: HTMLElement): void {
+  const imgs = Array.from(car.querySelectorAll<HTMLImageElement>(':scope > img'));
+  if (imgs.length === 0) return;
+  const track = document.createElement('div');
+  track.className = 'carousel-track';
+  for (const img of imgs) {
+    const slide = document.createElement('div');
+    slide.className = 'carousel-slide';
+    slide.append(img);
+    track.append(slide);
+  }
+  const button = (cls: string, label: string, glyph: string, step: number): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `carousel-btn ${cls}`;
+    b.setAttribute('aria-label', label);
+    b.textContent = glyph;
+    b.addEventListener('click', () => go(at + step));
+    return b;
+  };
+  const counter = document.createElement('div');
+  counter.className = 'carousel-counter';
+
+  let at = 0;
+  let gliding = false; // on its way to `at` after a button; the slides passed on the way don't count
+  const size = (): void => {
+    const h = imgs[at].getBoundingClientRect().height;
+    if (h) track.style.height = `${h}px`;
+  };
+  const turnTo = (i: number): void => {
+    at = i;
+    counter.textContent = `${at + 1} / ${imgs.length}`;
+    size();
+  };
+  const go = (i: number): void => {
+    turnTo((i + imgs.length) % imgs.length);
+    gliding = true;
+    track.scrollTo({ left: track.clientWidth * at, behavior: reduced() ? 'auto' : 'smooth' });
+  };
+  track.addEventListener('scroll', () => {
+    const near = Math.round(track.scrollLeft / (track.clientWidth || 1));
+    if (near === at) gliding = false;
+    else if (!gliding && imgs[near]) turnTo(near);
+  }, { passive: true });
+  for (const taken of ['pointerdown', 'wheel', 'touchstart']) {
+    track.addEventListener(taken, () => { gliding = false; }, { passive: true });
+  }
+
+  car.append(track, button('carousel-prev', 'Previous image', '‹', -1), button('carousel-next', 'Next image', '›', 1), counter);
+  turnTo(0);
+  // The pictures change size when they load, when the window does, and when a
+  // write-up that was shut opens. Follow them, and stay on the same slide.
+  let width = 0;
+  const watch = new ResizeObserver(() => {
+    size();
+    if (track.clientWidth === width) return;
+    width = track.clientWidth;
+    track.scrollLeft = width * at;
+  });
+  imgs.forEach((img) => watch.observe(img));
 }
 
 /* ── Lightbox ─────────────────────────────────────────────────────────────
-   Built lazily once; clicking a writeup image opens it fullscreen. */
-let lightboxOpen = false;
-function buildLightbox(): HTMLElement {
-  let lb = document.getElementById('lightbox');
-  if (lb) return lb;
-  lb = document.createElement('div');
-  lb.id = 'lightbox';
-  lb.className = 'lightbox-overlay';
-  lb.setAttribute('hidden', '');
-  lb.innerHTML = '<img class="lightbox-img" src="" alt="" />';
-  document.body.appendChild(lb);
-  lb.addEventListener('click', (e) => { e.stopPropagation(); closeLightbox(); });
-  return lb;
-}
+   Clicking a write-up image (or Enter, with the keyboard on it) opens it full
+   screen; clicking again, or Escape, shuts it. Built the first time it's needed. */
+let lightbox: HTMLElement | null = null;
+let enlarged: HTMLImageElement | null = null; // the picture the keyboard was on
 function openLightbox(img: HTMLImageElement): void {
-  const lb = buildLightbox();
-  const lbImg = lb.querySelector('.lightbox-img') as HTMLImageElement;
-  lbImg.src = img.src;
-  lb.removeAttribute('hidden');
-  lb.classList.remove('lb-out');
-  lb.classList.add('lb-open');
-  lightboxOpen = true;
+  enlarged = byKeyboard(img) ? img : null;
+  if (!lightbox) {
+    lightbox = document.createElement('div');
+    lightbox.className = 'lightbox-overlay';
+    lightbox.tabIndex = -1;
+    lightbox.setAttribute('role', 'dialog');
+    lightbox.setAttribute('aria-modal', 'true');
+    lightbox.setAttribute('aria-label', 'Enlarged image');
+    lightbox.addEventListener('click', closeLightbox);
+    document.body.append(lightbox);
+  }
+  const big = document.createElement('img');
+  big.className = 'lightbox-img';
+  big.alt = img.alt;
+  big.width = +(img.getAttribute('width') ?? img.naturalWidth);
+  big.height = +(img.getAttribute('height') ?? img.naturalHeight);
+  big.style.setProperty('--ratio', String(big.width / big.height || 1));
+  // Start with the size already on the page, then trade up to the original.
+  big.src = img.currentSrc || img.src;
+  if (big.src !== img.src) {
+    const full = new Image();
+    full.src = img.src;
+    full.decode().then(() => { big.src = full.src; }, () => {});
+  }
+  lightbox.replaceChildren(big);
+  lightbox.hidden = false;
+  lightbox.classList.remove('lb-out');
+  lightbox.classList.add('lb-open');
+  stage.inert = true;
+  turned = performance.now();
+  lightbox.focus({ preventScroll: true });
 }
 function closeLightbox(): void {
-  const lb = document.getElementById('lightbox');
-  if (!lb) return;
-  lb.classList.remove('lb-open');
-  lb.classList.add('lb-out');
-  lb.addEventListener('animationend', () => {
-    lb.setAttribute('hidden', '');
-    lb.classList.remove('lb-out');
-  }, { once: true });
-  lightboxOpen = false;
+  if (!lightbox || !lightbox.classList.contains('lb-open')) return;
+  lightbox.classList.replace('lb-open', 'lb-out');
+  // Gone once it has faded. (By the clock: with animations blocked, as some
+  // extensions do, the fade never says that it's done.)
+  setTimeout(() => { if (lightbox!.classList.contains('lb-out')) lightbox!.hidden = true; }, 180);
+  stage.inert = false;
+  turned = performance.now();
+  if (openId) (enlarged ?? pages.get(openId)!).focus({ preventScroll: true });
 }
 
 /* ── Description panel (nav box, top row) ─────────────────────────────────
-   Hovering anything with a data-desc shows that blurb in the panel — no
-   animation, the text just swaps — and the panel empties again when the pointer
-   leaves, so it only ever describes what's under the cursor right now.
+   Pointing at anything with a data-desc, or tabbing to it, shows that blurb in
+   the panel — no animation, the text just swaps — and the panel empties again
+   as soon as the pointer leaves, so it only ever describes what's under the
+   cursor right now.
    A blurb may carry a blank line (\n\n): .nav-desc-text is `white-space:
    pre-line`, so it renders as a paragraph gap rather than a literal newline. */
 let descPanels: HTMLElement[] = [];
 let descSource: HTMLElement | null = null; // whose blurb is currently showing
 
-function setDesc(text: string): void {
+function setDesc(el: HTMLElement | null): void {
+  descSource = el;
+  const text = el?.dataset.desc?.trim() ?? '';
   descPanels.forEach((p) => { p.textContent = text; });
 }
-const descOf = (el: HTMLElement | null | undefined): string => el?.dataset.desc?.trim() ?? '';
+const describes = (e: Event): HTMLElement | null => around(e, '[data-desc]');
 
 function initDescPanel(): void {
-  descPanels = Array.from(document.querySelectorAll<HTMLElement>('[data-desc-panel] .nav-desc-text'));
+  descPanels = all('[data-desc-panel] .nav-desc-text');
   if (descPanels.length === 0) return;
-  document.querySelectorAll<HTMLElement>('[data-desc]').forEach((el) => {
-    el.addEventListener('mouseenter', () => {
-      descSource = el;
-      setDesc(descOf(el));
-    });
-    el.addEventListener('mouseleave', () => {
-      if (descSource !== el) return; // some inner blurb already took over
-      // Leaving a nested blurb hands back to the one that encloses it (none
-      // today, but that's the behaviour you'd want the moment there is one);
-      // leaving the outermost empties the panel.
-      const outer = el.parentElement?.closest<HTMLElement>('[data-desc]') ?? null;
-      descSource = outer;
-      setDesc(descOf(outer));
-    });
+  // `pointerover` reaches the document for every element the pointer moves onto,
+  // so the nearest blurb around it (if any) is always the one that shows: a
+  // nested one takes over, and hands back to the one that encloses it.
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'touch' && describes(e) !== descSource) setDesc(describes(e));
   });
-}
-
-/* Re-read a blurb that changed while it was on screen (the animations toggle
-   rewrites its own — see below). No-op if it isn't the one showing. */
-function refreshDesc(el: HTMLElement): void {
-  if (descSource === el) setDesc(descOf(el));
+  root.addEventListener('pointerleave', () => setDesc(null));
+  document.addEventListener('keyup', (e) => { if (e.key === 'Tab') setDesc(describes(e)); });
 }
 
 /* ── Animations on/off toggle (accessibility) ─────────────────────────────
-   Defaults to honouring prefers-reduced-motion. The switch drives
-   html.reduce-motion, which the fizzle functions and CSS both respect. */
-/* The toggle's blurb: what it does, then — after a blank line — which way it's
-   currently thrown, so the state is spelled out in words and not left entirely
-   to the tile's red/grey. */
+   Starts out honouring prefers-reduced-motion. The switch drives
+   html.reduce-motion, which the fizzle, the background and CSS all respect. Its
+   blurb says what it does, then — after a blank line — which way it's currently
+   thrown, so the state is spelled out in words and not left entirely to the
+   tile's red/grey. */
 const animDesc = (on: boolean): string =>
   `Toggle page change animations.\n\nAnimations are currently ${on ? 'ON' : 'OFF'}.`;
 
 function initAnimToggle(): void {
-  const switches = Array.from(document.querySelectorAll<HTMLInputElement>('[data-anim-switch]'));
+  const switches = all<HTMLInputElement>('[data-anim-switch]');
   if (switches.length === 0) return;
-  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const apply = (on: boolean): void => {
-    document.documentElement.classList.toggle('reduce-motion', !on);
+    root.classList.toggle('reduce-motion', !on);
     switches.forEach((s) => {
       s.checked = on;
-      // Clicking the switch means the pointer is on its tile, so the panel is
-      // showing this blurb: rewrite it and refresh it in place.
       const tile = s.closest<HTMLElement>('[data-desc]');
       if (!tile) return;
       tile.dataset.desc = animDesc(on);
-      refreshDesc(tile);
+      if (descSource === tile) setDesc(tile); // it's the blurb on show: rewrite it in place
     });
+    clipSets.forEach((c) => refreshClips(c));
   };
-  apply(!prefersReduced);
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  apply(!prefersReduced.matches);
+  prefersReduced.addEventListener('change', () => apply(!prefersReduced.matches));
   switches.forEach((s) => s.addEventListener('change', () => apply(s.checked)));
 }
 
@@ -290,8 +846,6 @@ function initStickyDesc(): void {
   const apply = (on: boolean): void => {
     pinned = on;
     panel.classList.toggle('is-pinned', on);
-    // One property at a time, never cssText: that would also wipe the background
-    // texture background.ts keeps on the panel, blinking it out until the next step.
     const box = { left: home.left, top: home.dock, width: home.width, height: home.height };
     for (const [k, v] of Object.entries(box)) panel.style.setProperty(k, on ? `${v}px` : '');
   };
@@ -310,428 +864,12 @@ function initStickyDesc(): void {
   new ResizeObserver(refresh).observe(slot);
 }
 
-/* ── Open / close state ───────────────────────────────────────────────────
-   Opening a view fizzles the whole stage and reveals its write-up (home bar +
-   hero + copy) under the wave — see openView below. Both halves of the swap
-   run at once (Promise.all), so the new page resolves while the old is still
-   leaving: one motion, not "everything out, then everything in". */
-let stage: HTMLElement | null = null;
-let openId: string | null = null;
-
-function gridCells(): HTMLElement[] {
-  return Array.from(stage!.querySelectorAll<HTMLElement>('.landing-grid > .cell'));
-}
-
-function visibleTiles(): HTMLElement[] {
-  return Array.from(stage!.querySelectorAll<HTMLElement>('.landing-grid .tile'));
-}
-
-/* Float the project's hero image into the TOP-LEFT of the writeup body and wrap
-   the copy around it, so every project opens to the same layout regardless of
-   which tile was clicked. The hero lives inside the (masked) write-up, so it
-   fizzles in with the page. On mobile it's a full-width lead image. */
-function layoutProjectHero(writeup: HTMLElement, coverSrc: string | null): void {
-  const inner = writeup.querySelector<HTMLElement>(':scope > .writeup-inner') ?? writeup;
-  let hero = inner.querySelector<HTMLElement>(':scope > .wrap-hero');
-  if (!coverSrc) { hero?.remove(); return; }
-  if (!hero) {
-    hero = document.createElement('div');
-    hero.className = 'wrap-hero';
-    hero.setAttribute('aria-hidden', 'true');
-    const img = document.createElement('img');
-    img.className = 'wrap-hero-img';
-    img.alt = '';
-    hero.appendChild(img);
-    inner.insertBefore(hero, inner.firstChild);
-  }
-  const img = hero.querySelector('img')!;
-  if (img.getAttribute('src') !== coverSrc) img.src = coverSrc;
-  // Match the top-left grid cell so the hero lands where a tile would.
-  if (compact()) {
-    hero.style.width = '';
-    hero.style.height = '';
-  } else {
-    const cell0 = gridCells()[0].getBoundingClientRect();
-    hero.style.width = `${Math.round(cell0.width)}px`;
-    hero.style.height = `${Math.round(cell0.height)}px`;
-  }
-}
-
-/* ── Browser history ──────────────────────────────────────────────────────
-   The site is one page, but every "page change" a visitor would expect to undo
-   with the Back button gets a real history entry: opening a project or the CV.
-   The site isn't deep, so we
-   keep AT MOST ONE entry above the home base — Back therefore always returns to
-   the home page, never to an intermediate view. (Forward re-opens the last
-   view.) The home base entry is tagged {home:true}; any open view is
-   {home:false, …}, carrying enough to restore it on Forward.
-
-   In-app "home" controls (the writeup bar, Escape, clicking off, toggling the
-   view button back) don't animate directly — they call history.back(), so the
-   popstate handler runs the one home transition. That keeps history in sync and
-   makes "go home" look identical however it's triggered. */
-/* The one exception to "at most one entry": an essay opened from the Essays page
-   pushes a SECOND entry (carrying `parent: 'essays'`), so Back — and the essay's
-   own back button — steps essay → Essays, and the home bar jumps both at once. */
-type AwayState = { home: false; view: 'project' | 'cv'; id?: string; parent?: string };
-const atHome = (): boolean => !(history.state && history.state.home === false);
-let navigatingHome = false; // guards against double history.back() on rapid clicks
-
-/* The real URL for an away view. Projects (and the CV) are deep-linkable at
-   /p/<id>/ — matching the pre-rendered pages in src/pages/p/[slug].astro — so the
-   address bar, bookmarks and sharing all work. */
-function pathFor(state: Omit<AwayState, 'home'>): string {
-  if (state.view === 'project' && state.id) return `/p/${state.id}/`;
-  if (state.view === 'cv') return '/p/cv/';
-  // Unreachable for real pushes (every away view is covered above); keeps the
-  // URL unchanged rather than guessing if a malformed state ever slips in.
-  return location.pathname;
-}
-
-/* Record that we've navigated away from home. Push a new back-target when
-   leaving home; replace it when moving between away views, so there's only ever
-   one entry to go Back through. The URL swaps to the view's own path. */
-function pushAway(state: Omit<AwayState, 'home'>): void {
-  const full: AwayState = { home: false, ...state };
-  const url = pathFor(state);
-  if (atHome()) history.pushState(full, '', url);
-  else history.replaceState(full, '', url);
-}
-
-/* In-app home control → drive the Back button so popstate runs the transition. */
-function goHomeViaHistory(): void {
-  if (busy || navigatingHome) return;
-  if (atHome()) { fizzleHome(); return; } // already at base (shouldn't happen) — just animate
-  navigatingHome = true;
-  // An essay sits two entries above home (home → Essays → essay): skip both.
-  if ((history.state as AwayState | null)?.parent) history.go(-2);
-  else history.back();
-}
-
-/* An essay's back button (and Escape on an essay): one step back, to the
-   Essays page — popstate then swaps the view (swapView). */
-function goBackViaHistory(): void {
-  if (busy || navigatingHome) return;
-  navigatingHome = true;
-  history.back();
-}
-
-/* Forward button: re-open the away view recorded in the entry. */
-function restoreView(state: AwayState): void {
-  if (busy || !stage) return;
-  // Already showing another view (Essays ⇄ an essay): swap in place, no home trip.
-  if (openId) {
-    if (state.view === 'project' && state.id && state.id !== openId) swapView(state.id, null);
-    return;
-  }
-  const origin: Point = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 };
-  if (state.view === 'cv') openView('cv', origin, null);
-  else if (state.view === 'project' && state.id) {
-    // Whole-document lookup (same as the deep-link boot): the tile may be a
-    // .more-tile in the below-the-fold grid, outside the stage.
-    const tile = document.querySelector<HTMLElement>(`[data-open="${state.id}"]`);
-    const cover = tile?.querySelector<HTMLImageElement>('.tile-img')?.getAttribute('src') ?? null;
-    openView(state.id, origin, cover);
-  } else {
-    // Unrecognised away state — e.g. an entry persisted by an older build
-    // (like the removed personal-projects view). Nothing to restore; the home
-    // grid is showing, so re-mark the entry as home to keep history in step.
-    history.replaceState({ home: true }, '', '/');
-  }
-}
-
-function onPopState(e: PopStateEvent): void {
-  navigatingHome = false;
-  if (e.state && e.state.home === false) restoreView(e.state as AwayState); // Forward → re-open
-  else fizzleHome();                                                        // Back  → home
-}
-
-/* Open / close fizzle the WHOLE stage as one continuous radial wave rippling out
-   from the clicked tile, with two cooperating parts:
-
-   1. A stage-level static overlay (z 8). Every cell covers (→ background
-      "static") at a time set by its distance from the origin, then uncovers HOLD
-      ms later — a glitchy static RING that expands outward.
-   2. A radial MASK on the write-up (z 6). The write-up is revealed (open) /
-      hidden (close) pixel-by-pixel exactly at the wave's leading edge, so the
-      old grid (left in place beneath, z auto) is swapped for the new page right
-      under the static ring — no per-tile flicker, and the old + new pages coexist
-      either side of the ring. The write-up carries its own hero + home bar, so
-      the whole new page fizzles in together. */
-const SPREAD = 440; // ms for the wavefront to travel origin → far corner
-const HOLD = 80;    // ms a cell stays static (width of the static ring); < SPREAD ⇒ overlap
-const JITTER = 25;  // ± ms per-cell timing jitter, so the wavefront stays ragged
-
-/* Animations off (accessibility toggle / prefers-reduced-motion): the fizzle
-   functions short-circuit to their end state instead of running the wave. */
-const reduced = (): boolean => document.documentElement.classList.contains('reduce-motion');
-
-/* Narrow / mobile: the grid is a stacked scroller, not a fixed 3×2 stage, so an
-   opened project shows as a full-screen overlay (no radial fizzle, no hero
-   wrap). html.view-open locks the page behind it. */
-const compact = (): boolean => window.matchMedia('(max-width: 680px)').matches;
-
-/* Centre of an element in stage-local coordinates — the ripple origin. */
-function originOf(el: HTMLElement): Point {
-  const sr = stage!.getBoundingClientRect();
-  const r = el.getBoundingClientRect();
-  return { x: r.left + r.width / 2 - sr.left, y: r.top + r.height / 2 - sr.top };
-}
-
-function maxDistFrom(origin: Point): number {
-  const w = stage!.clientWidth || 1;
-  const h = stage!.clientHeight || 1;
-  return Math.hypot(Math.max(origin.x, w - origin.x), Math.max(origin.y, h - origin.y)) || 1;
-}
-
-/* One radial cover→uncover pass over the stage overlay (the static ring).
-   Cell times are bucketed to ~frame resolution so the whole wave runs on a few
-   dozen timers instead of two per cell (~5k) — far fewer style flushes. */
-function runStageWave(origin: Point): Promise<void> {
-  const cells = ensureOverlay(stage!);
-  const overlay = stage!.querySelector<HTMLElement>(':scope > .pixel-overlay');
-  const cols = Math.max(1, +(overlay?.dataset.cols ?? 1));
-  const rows = Math.max(1, +(overlay?.dataset.rows ?? 1));
-  const w = stage!.clientWidth || 1;
-  const h = stage!.clientHeight || 1;
-  const maxDist = maxDistFrom(origin);
-  const BIN = 16; // ms — one display frame; per-cell jitter stays visible
-  const covers = new Map<number, HTMLElement[]>();
-  const uncovers = new Map<number, HTMLElement[]>();
-  cells.forEach((c, i) => {
-    c.style.transition = 'none';
-    const cx = ((i % cols) + 0.5) / cols * w;
-    const cy = (((i / cols) | 0) + 0.5) / rows * h;
-    const n = Math.hypot(cx - origin.x, cy - origin.y) / maxDist;
-    const tc = Math.round(Math.max(0, n * SPREAD + (Math.random() * 2 - 1) * JITTER) / BIN) * BIN;
-    (covers.get(tc) ?? covers.set(tc, []).get(tc)!).push(c);
-    const tu = tc + HOLD;
-    (uncovers.get(tu) ?? uncovers.set(tu, []).get(tu)!).push(c);
-  });
-  covers.forEach((group, t) => setTimeout(() => { for (const c of group) c.style.opacity = '1'; }, t));
-  uncovers.forEach((group, t) => setTimeout(() => { for (const c of group) c.style.opacity = '0'; }, t));
-  return new Promise((res) => setTimeout(res, SPREAD + HOLD + JITTER + 80));
-}
-
-/* Radial reveal/hide of an element via a hard-edged circular mask whose radius
-   tracks the wave's leading edge (so the edge hides under the static ring).
-   clearInside=false → element opaque inside the circle (reveals it from the
-   origin out); clearInside=true → transparent inside (hides it from the origin
-   out). Driven by rAF for a smooth edge. */
-function setMask(el: HTMLElement, origin: Point, r: number, clearInside: boolean): void {
-  const stops = clearInside ? `transparent ${r}px, #000 ${r}px` : `#000 ${r}px, transparent ${r}px`;
-  const g = `radial-gradient(circle at ${origin.x}px ${origin.y}px, ${stops})`;
-  el.style.webkitMaskImage = g;
-  el.style.maskImage = g;
-}
-function animateMask(el: HTMLElement, origin: Point, maxDist: number, clearInside: boolean): Promise<void> {
-  return new Promise((resolve) => {
-    const start = performance.now();
-    let done = false;
-    const finish = (): void => {
-      if (done) return;
-      done = true;
-      setMask(el, origin, maxDist, clearInside); // snap to final state
-      resolve();
-    };
-    const tick = (now: number): void => {
-      if (done) return;
-      const t = now - start;
-      if (t >= SPREAD) { finish(); return; }
-      setMask(el, origin, (t / SPREAD) * maxDist, clearInside);
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-    // Fallback: rAF is paused when the tab isn't focused, so guarantee the
-    // promise still settles (and the mask reaches its end state) via a timer.
-    setTimeout(finish, SPREAD + 150);
-  });
-}
-function clearMask(el: HTMLElement): void {
-  el.style.webkitMaskImage = '';
-  el.style.maskImage = '';
-}
-
-/* One lock for every stage transition (open / close / view-swap), so spam
-   clicking can never overlap two waves — each runs to completion before the
-   next can start. This is what makes the fizzle robust under rapid clicks. */
-let busy = false;
-
-/* Lock page scroll while a view is open (the fixed/absolute write-up must stay
-   put) and, on desktop, snap to the top so the stage is in view; release on
-   close. On mobile the write-up is a fixed overlay, so the page keeps its
-   scroll position and closing returns the visitor to the tile they tapped. */
-function lockScroll(): void {
-  document.documentElement.classList.add('view-open');
-  if (!compact()) window.scrollTo(0, 0);
-}
-function unlockScroll(): void {
-  document.documentElement.classList.remove('view-open');
-}
-
-/* Open a write-up view (a project, with a hero; or the CV, coverSrc=null). The
-   whole stage fizzles and the write-up — its home bar + hero + copy — reveals
-   under the static ring from the click point out, so it all fizzles in as one
-   page. The marquee animation is paused during the wave (.animating) for perf. */
-/* Keep the tab title in step with what's open, so History-API navigation (and a
-   cold deep-link → home) matches the per-project <title> the /p/ pages ship. */
-const SITE_TITLE = 'Raphael Murray-Browne';
-// Home's own title (index.astro) leads with the site name, Tremayah, so Google's
-// site-name check sees it on the home page (see LandingLayout's structured data).
-const HOME_TITLE = `Tremayah — ${SITE_TITLE}`;
-function setDocTitle(id: string | null): void {
-  const name = id ? stage?.querySelector(`.writeup[data-for="${id}"] .writeup-title`)?.textContent?.trim() : '';
-  document.title = name ? `${name} — ${SITE_TITLE}` : HOME_TITLE;
-}
-
-async function openView(id: string, origin: Point, coverSrc: string | null, instant = false): Promise<void> {
-  if (openId || busy || !stage) return;
-  busy = true;
-  try {
-    openId = id;
-    setDocTitle(id);
-    stage.classList.add('is-open');
-    lockScroll();
-    const maxDist = maxDistFrom(origin);
-    const writeup = stage.querySelector<HTMLElement>(`.writeup[data-for="${id}"]`);
-    if (writeup) {
-      writeup.hidden = false;
-      initCarousels(writeup);
-      layoutProjectHero(writeup, coverSrc);
-      clipsShown(writeup);
-    }
-    // Instant (no wave) for reduced-motion, mobile overlay, OR a cold deep-link
-    // boot (where there's no click origin to ripple from — see init).
-    if (reduced() || compact() || instant) { if (writeup) clearMask(writeup); return; }
-    stage.classList.add('animating');
-    if (writeup) setMask(writeup, origin, 0, false);
-    await Promise.all([
-      runStageWave(origin),
-      writeup ? animateMask(writeup, origin, maxDist, false) : Promise.resolve(),
-    ]);
-    if (writeup) clearMask(writeup); // fully visible from here
-  } finally {
-    stage.classList.remove('animating');
-    busy = false;
-  }
-}
-
-/* Clicking a project: everything fizzles and its hero appears top-left. Pushes
-   a history entry first (guarded by the same conditions openView checks, so we
-   never record a navigation that doesn't actually run). */
-function openProject(tile: HTMLElement, id: string): Promise<void> {
-  if (openId || busy || !stage) return Promise.resolve();
-  const cover = tile.querySelector<HTMLImageElement>('.tile-img')?.getAttribute('src') ?? null;
-  pushAway({ view: 'project', id });
-  return openView(id, originOf(tile), cover);
-}
-/* Swap one open view for another without going home — the Essays page ⇄ one of
-   its essays. With a click origin (a tile) the new page ripples in radially over
-   the old one, like opening a project; without one (Back / Forward) it's the
-   uniform static wash, like going home. */
-async function swapView(id: string, origin: Point | null): Promise<void> {
-  if (!stage || busy || !openId || openId === id) return;
-  const from = stage.querySelector<HTMLElement>(`.writeup[data-for="${openId}"]`);
-  const to = stage.querySelector<HTMLElement>(`.writeup[data-for="${id}"]`);
-  if (!to) return;
-  busy = true;
-  try {
-    const show = (): void => {
-      to.hidden = false;
-      to.scrollTop = 0;
-      initCarousels(to);
-      layoutProjectHero(to, null);
-      openId = id;
-      setDocTitle(id);
-      clipsShown(to);
-    };
-    const hideFrom = (): void => { if (from) { clipsHidden(from); from.hidden = true; clearMask(from); } };
-
-    if (reduced() || compact()) { show(); hideFrom(); return; }
-
-    stage.classList.add('animating');
-    if (origin) {
-      to.style.zIndex = '7'; // above the page it's replacing, below the static (8)
-      setMask(to, origin, 0, false);
-      show();
-      await Promise.all([runStageWave(origin), animateMask(to, origin, maxDistFrom(origin), false)]);
-      clearMask(to);
-      to.style.zIndex = '';
-      hideFrom();
-    } else {
-      await pixelate(stage, true);
-      hideFrom();
-      show();
-      await pixelate(stage, false);
-    }
-  } finally {
-    stage.classList.remove('animating');
-    busy = false;
-  }
-}
-
-/* An essay tile on the Essays page: push the essay's own entry (above the
-   Essays one) and ripple the essay in from the tile. */
-function openEssay(tile: HTMLElement, id: string): void {
-  if (!openId || busy || !stage) return;
-  const state: AwayState = { home: false, view: 'project', id, parent: openId };
-  history.pushState(state, '', pathFor(state));
-  swapView(id, originOf(tile));
-}
-
-/* CV button: a full-page CV (no hero). The write-up's home bar is the way out. */
-function openCV(origin: Point): Promise<void> {
-  if (openId || busy || !stage) return Promise.resolve();
-  pushAway({ view: 'cv' });
-  return openView('cv', origin, null);
-}
-
-/* Return to the home page (nothing open) with a NON-radial fizzle — a uniform
-   pixel "static" that washes over the whole stage, distinct from the radial
-   ripple that opens a view. This is the one transition the Back button (and
-   every in-app home control) runs: it closes the open write-up, switching the
-   content while the stage is fully covered by static so nothing flashes. */
-async function fizzleHome(): Promise<void> {
-  if (!stage || busy) return;
-  const id = openId;
-  if (!id) return; // already home
-
-  busy = true;
-  try {
-    const writeup = stage.querySelector<HTMLElement>(`.writeup[data-for="${id}"]`);
-
-    // Apply the home end-state (run behind the static cover, or instantly when
-    // animations are off / on mobile's full-screen overlay).
-    const settle = (): void => {
-      clipsHidden(writeup);
-      if (writeup) { writeup.hidden = true; clearMask(writeup); }
-      openId = null;
-      stage!.classList.remove('is-open');
-      unlockScroll();
-      setDocTitle(null); // back on the home grid → site title
-    };
-
-    if (reduced() || compact()) { settle(); return; }
-
-    stage.classList.add('animating');
-    await pixelate(stage, true);  // cover the whole stage with uniform random static
-    settle();                     // swap content while fully covered
-    await pixelate(stage, false); // clear the static, revealing the home grid
-  } finally {
-    stage.classList.remove('animating');
-    busy = false;
-  }
-}
-
 /* ── Contact form ─────────────────────────────────────────────────────────
    Posts to FormSubmit's AJAX endpoint so the page never navigates away. The
    send button (inside the message box) IS the status display, via data-state:
    red "send" → blue working dots → blue "sent"/"error" → fades back to red
    "send"/"retry". (No separate status line.) */
 function initContactForm(form: HTMLFormElement): void {
-  if (form.dataset.contactInit === '1') return;
-  form.dataset.contactInit = '1';
-
   const submit = form.querySelector<HTMLButtonElement>('.contact-submit');
   const label = form.querySelector<HTMLElement>('.contact-submit-label');
   const setState = (state: string, text?: string): void => {
@@ -739,18 +877,14 @@ function initContactForm(form: HTMLFormElement): void {
     if (label && text != null) label.textContent = text;
   };
 
-  // Keep clicks/keystrokes inside the form from bubbling up to the stage
-  // click handler, which otherwise treats stray clicks as open/close gestures.
-  form.addEventListener('click', (e) => e.stopPropagation());
-
   // The name + blurb are click targets: clicking either jumps focus straight
   // into the message box (a gentle nudge toward the one thing to do here).
   const message = form.querySelector<HTMLTextAreaElement>('.contact-message');
-  form.closest('.contact-card')?.querySelectorAll<HTMLElement>('[data-focus-message]')
+  all('[data-focus-message]', form.closest('.contact-card') ?? form)
     .forEach((el) => el.addEventListener('click', (e) => {
       // ...unless it's the mailto link in the bio's closing line — that's a
       // deliberate choice of the other route, not a stray click on the blurb.
-      if ((e.target as HTMLElement).closest('a')) return;
+      if (around(e, 'a')) return;
       message?.focus();
     }));
 
@@ -768,27 +902,51 @@ function initContactForm(form: HTMLFormElement): void {
   };
   message?.addEventListener('input', syncIdleLabel);
   email?.addEventListener('input', syncIdleLabel);
+  syncIdleLabel(); // the browser may have put back what was typed before a reload...
+  window.addEventListener('pageshow', syncIdleLabel); // ...or be about to
 
   // Show the blue result for a beat, then fade back to the red idle state.
-  const finish = (resultText: string, idleText: string): void => {
+  const status = form.querySelector<HTMLElement>('.contact-status');
+  let settling = 0;
+  const finish = (resultText: string, idleText: () => string): void => {
     setState('result', resultText);
-    setTimeout(() => setState('idle', idleText), 1500);
+    if (status) status.textContent = resultText;
+    settling = window.setTimeout(() => {
+      setState('idle', idleText());
+      if (status) status.textContent = '';
+    }, 1500);
   };
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (submit?.dataset.state === 'working') return;
+    if (message && !message.value.trim()) { // nothing but spaces: ask for one, as for an empty box
+      message.value = '';
+      message.reportValidity();
+      return;
+    }
+    clearTimeout(settling); // sending again before the last result has faded
     setState('working'); // blue + 3-dot animation (label hidden via CSS)
-    fetch(form.action, {
+    const giveUp = new AbortController();
+    const timer = setTimeout(() => giveUp.abort(), 30000);
+    // The form's own address answers with a page, for when there's no script. This
+    // one answers with data.
+    fetch(form.action.replace('.co/', '.co/ajax/'), {
       method: 'POST',
       headers: { Accept: 'application/json' },
       body: new FormData(form),
+      signal: giveUp.signal,
     })
-      .then((res) => {
-        if (res.ok) { form.reset(); finish('sent', 'send'); }
-        else { finish('error', 'retry'); }
+      .then(async (res) => {
+        // FormSubmit also reports a message it didn't deliver with a 200, and
+        // says so in the reply: {"success": "false", …}.
+        const reply = await res.json().catch(() => ({}));
+        if (!res.ok || String(reply.success) === 'false') throw new Error(reply.message);
+        form.reset();
+        finish('sent', idleLabel);
       })
-      .catch(() => finish('error', 'retry'));
+      .catch(() => finish('error', () => 'retry'))
+      .finally(() => clearTimeout(timer));
   });
 }
 
@@ -844,21 +1002,35 @@ function unloadClip(v: HTMLVideoElement): void {
   delete v.dataset.src;
   v.load(); // drops the download and goes back to the poster
 }
+/* A phone or a laptop that's saving its battery won't start one by itself. Then
+   they're as good as paused: the posters show, and the button says "play". */
+function startClip(v: HTMLVideoElement): void {
+  v.play().catch((e: Error) => {
+    if (e.name !== 'NotAllowedError' || document.hidden) return;
+    unloadClip(v);
+    setClipsPaused(true);
+  });
+}
 /* Load (if need be) and play a clip, or just show its poster: with animations
-   off, while paused before it has loaded, or when it's off screen. */
+   off, while paused before it has loaded, when it's off screen, or while its
+   page is still fizzling in (settle() starts it once that's done). */
 function runClip(v: HTMLVideoElement, onScreen: boolean): void {
   setPoster(v);
   if (reduced() || !onScreen) { unloadClip(v); return; }
   if (clipsPaused) { if (!v.paused) v.pause(); return; }
+  if (busy && !v.dataset.src) return;
   const src = clipSrc(v);
   if (v.dataset.src !== src) { v.src = src; v.dataset.src = src; }
-  if (v.paused) v.play().catch(() => {});
+  if (v.paused) startClip(v);
 }
 
 function clipBars(c: Clips): void {
   c.root.dataset.theme = clipTheme;
-  c.root.querySelectorAll<HTMLInputElement>('.clip-theme input').forEach((r) => { r.checked = r.value === clipTheme; });
-  c.root.querySelectorAll<HTMLButtonElement>('.pin-pause').forEach((b) => {
+  all<HTMLInputElement>('.clip-theme input', c.root).forEach((r) => {
+    r.checked = r.value === clipTheme;
+    r.parentElement?.classList.toggle('on', r.checked);
+  });
+  all<HTMLButtonElement>('.pin-pause', c.root).forEach((b) => {
     b.textContent = clipsPaused ? 'play' : 'pause';
     b.setAttribute('aria-pressed', String(clipsPaused));
   });
@@ -870,7 +1042,7 @@ function clipBars(c: Clips): void {
   if (win) {
     const cap = win.querySelector<HTMLElement>('.pin-cap');
     if (cap) cap.textContent = clipCaption(c.steps[Math.max(0, c.shown)]?.dataset.clip ?? '');
-    win.querySelectorAll('.pin-count i').forEach((d, i) => d.classList.toggle('on', i <= c.shown));
+    all('.pin-count i', win).forEach((d, i) => d.classList.toggle('on', i <= c.shown));
   }
 }
 
@@ -887,18 +1059,16 @@ function showStep(c: Clips, i: number, onScreen: boolean): void {
   if (next) setPoster(next); // the next step's poster, ready for the fizzle
   clipBars(c);
 }
-function goStep(c: Clips, i: number, onScreen: boolean, instant: boolean): void {
+async function goStep(c: Clips, i: number, onScreen: boolean, instant: boolean): Promise<void> {
   c.at = i;
   if (c.fizzing) return; // the fizzle under way shows c.at when it's covered
   if (instant || reduced() || !c.frame) { showStep(c, i, onScreen); return; }
   c.fizzing = true;
-  void (async () => {
-    await pixelate(c.frame!, true);
-    if (c.open) showStep(c, c.at, onScreen);
-    await pixelate(c.frame!, false);
-    c.fizzing = false;
-    if (c.open && c.at !== c.shown) goStep(c, c.at, onScreen, false);
-  })();
+  await wash(c.frame, sizeOf(c.frame), () => { if (c.open) showStep(c, c.at, onScreen); });
+  c.fizzing = false;
+  if (!c.open) return;
+  if (c.at !== c.shown) goStep(c, c.at, onScreen, false);
+  else refreshClips(c); // it may have been scrolled out of sight meanwhile
 }
 
 /* Where the reader is: on a desktop, the step whose top has passed the middle
@@ -910,11 +1080,9 @@ function refreshClips(c: Clips, instant = false): void {
   if (compact()) {
     c.win.forEach(unloadClip);
     let best = -1, bestShare = 0;
-    const near: boolean[] = [];
     c.inline.forEach((v, i) => {
       const r = (v.parentElement ?? v).getBoundingClientRect();
-      near[i] = r.top < pr.bottom + pr.height && r.bottom > pr.top - pr.height / 2;
-      if (near[i]) setPoster(v);
+      if (r.top < pr.bottom + pr.height && r.bottom > pr.top - pr.height / 2) setPoster(v);
       const seen = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top));
       const share = r.height ? seen / r.height : 0;
       if (share > bestShare) { bestShare = share; best = i; }
@@ -942,7 +1110,7 @@ function swapClipTheme(c: Clips, list: HTMLVideoElement[], v: HTMLVideoElement):
   setPoster(v);
   if (!v.dataset.src) return;
   const old = pendingSwap.get(v);
-  if (old) { pendingSwap.delete(v); old.remove(); }
+  if (old) { pendingSwap.delete(v); unloadClip(old); old.remove(); }
   const at = v.currentTime, playing = !v.paused;
   const nv = v.cloneNode(false) as HTMLVideoElement;
   nv.removeAttribute('src');
@@ -966,7 +1134,7 @@ function swapClipTheme(c: Clips, list: HTMLVideoElement[], v: HTMLVideoElement):
     v.removeAttribute('src');
     v.load();
     v.remove();
-    if (playing && !clipsPaused && c.open) nv.play().catch(() => {});
+    if (playing && !clipsPaused && c.open) startClip(nv);
   };
   nv.addEventListener('loadedmetadata', () => {
     const d = nv.duration || 0;
@@ -999,184 +1167,145 @@ function setClipsPaused(paused: boolean): void {
   });
 }
 
+function initClips(page: HTMLElement): void {
+  const box = page.querySelector<HTMLElement>('[data-clips]');
+  if (!box) return;
+  const c: Clips = {
+    page,
+    root: box,
+    pin: box.querySelector<HTMLElement>('[data-pin]'),
+    steps: all('.pin-step', box),
+    win: all<HTMLVideoElement>('.pin-window .pin-video', box),
+    inline: all<HTMLVideoElement>('.pin-clip .pin-video', box),
+    frame: box.querySelector<HTMLElement>('.pin-window .pin-frame'),
+    at: -1, shown: -1, fizzing: false, open: false,
+  };
+  clipSets.set(page, c);
+  all<HTMLInputElement>('.clip-theme input', box).forEach((r) =>
+    r.addEventListener('change', () => { if (r.checked) setClipTheme(r.value); }));
+  all<HTMLButtonElement>('.pin-pause', box).forEach((b) =>
+    b.addEventListener('click', () => setClipsPaused(!clipsPaused)));
+  page.addEventListener('scroll', () => refreshClips(c), { passive: true });
+  window.addEventListener('resize', () => refreshClips(c));
+  narrow.addEventListener('change', () => refreshClips(c, true));
+}
 function clipsShown(page: HTMLElement): void {
-  const root = page.querySelector<HTMLElement>('[data-clips]');
-  if (!root) return;
-  let c = clipSets.get(page);
-  if (!c) {
-    const pin = root.querySelector<HTMLElement>('[data-pin]');
-    c = {
-      page, root, pin,
-      steps: Array.from(root.querySelectorAll<HTMLElement>('.pin-step')),
-      win: Array.from(root.querySelectorAll<HTMLVideoElement>('.pin-window .pin-video')),
-      inline: Array.from(root.querySelectorAll<HTMLVideoElement>('.pin-clip .pin-video')),
-      frame: root.querySelector<HTMLElement>('.pin-window .pin-frame'),
-      at: -1, shown: -1, fizzing: false, open: false,
-    };
-    const set = c;
-    clipSets.set(page, set);
-    root.querySelectorAll<HTMLInputElement>('.clip-theme input').forEach((r) =>
-      r.addEventListener('change', () => { if (r.checked) setClipTheme(r.value); }));
-    root.querySelectorAll<HTMLButtonElement>('.pin-pause').forEach((b) =>
-      b.addEventListener('click', () => setClipsPaused(!clipsPaused)));
-    page.addEventListener('scroll', () => refreshClips(set), { passive: true });
-    window.addEventListener('resize', () => refreshClips(set));
-    window.matchMedia('(max-width: 680px)').addEventListener('change', () => refreshClips(set, true));
-  }
+  const c = clipSets.get(page);
+  if (!c) return;
   c.open = true;
-  c.at = -1;
-  c.shown = -1;
+  c.at = c.shown = -1;
   clipBars(c);
   refreshClips(c, true);
 }
-function clipsHidden(page: HTMLElement | null): void {
-  const c = page ? clipSets.get(page) : undefined;
+function clipsHidden(page: HTMLElement): void {
+  const c = clipSets.get(page);
   if (!c) return;
   c.open = false;
   [...c.win, ...c.inline].forEach(unloadClip);
 }
 
-/* ── Click handling ──────────────────────────────────────────────────────── */
-function onStageClick(e: MouseEvent): void {
-  const target = e.target as Element;
+/* ── Load-in ──────────────────────────────────────────────────────────────
+   Tiles assemble out of static rather than flick in: each starts covered, and
+   clears once everything it holds has arrived (its photo decoded, its words in
+   the right type). None waits longer than PATIENCE; a photo that's later than
+   that comes out of static of its own when it does arrive. */
+const PATIENCE = 1500; // ms
+const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
 
-  // While a view is open: the home bar returns home; other clicks close it,
-  // unless it's a functional control (link, carousel button, zoomable image).
-  // Home-going routes through the Back button (goHomeViaHistory) so the URL
-  // history stays in step with what's on screen.
-  if (openId) {
-    if (lightboxOpen) return;
-    if (target.closest('[data-home]')) { goHomeViaHistory(); return; }
-    if (target.closest('[data-back]')) { goBackViaHistory(); return; }
-    const essayTile = target.closest<HTMLElement>('[data-open-essay]');
-    if (essayTile?.dataset.openEssay) { openEssay(essayTile, essayTile.dataset.openEssay); return; }
-    if (target.closest('a[href], .carousel-btn, .carousel-counter')) return;
-    const img = target.closest('.project-body img') as HTMLImageElement | null;
-    if (img) { openLightbox(img); return; }
-    // Reading pages (the Essays page and each essay) don't close on a stray
-    // click — only their home bar / back button leave them.
-    if (target.closest('[data-no-click-close]')) return;
-    goHomeViaHistory();
-    return;
-  }
-
-  // Nav-box buttons that aren't projects — just the CV page now.
-  const actionEl = target.closest<HTMLElement>('[data-action]');
-  if (actionEl?.dataset.action === 'cv') { openCV(originOf(actionEl)); return; }
-
-  // Match on [data-open] rather than .tile: usually that IS the tile, but the
-  // Essays card is a button nested inside the nav cell (a .tile with no
-  // data-open of its own), so closest('.tile') would find the wrapper and stop.
-  const opener = target.closest<HTMLElement>('[data-open]');
-  if (opener?.dataset.open) openProject(opener, opener.dataset.open);
+/* Settles once the kit's stylesheet is in and the first screen's faces are too
+   (or, if something's blocking them, as soon as that's clear). */
+async function typefaces(): Promise<void> {
+  const kit = document.querySelector<HTMLLinkElement>('link[data-kit]');
+  if (kit?.media === 'print') await new Promise((done) => { kit.addEventListener('load', done); kit.addEventListener('error', done); });
+  await Promise.allSettled(FACES.map((f) => document.fonts.load(`${f.weight} 1em ${f.family}`)));
 }
 
-/* ── Init + load-in animation ────────────────────────────────────────────── */
+const heard = (img: HTMLImageElement, ...events: string[]): Promise<unknown> =>
+  new Promise((done) => { events.forEach((e) => img.addEventListener(e, done, { once: true })); });
+/* Settles once a picture has arrived and is ready to be drawn. (Never, if it's lost for good.) */
+async function arrival(img: HTMLImageElement): Promise<void> {
+  if (!img.complete || !img.naturalWidth) await heard(img, 'load');
+  await img.decode().catch(() => {});
+}
+/* Settles once a picture has arrived, or won't be. */
+async function answer(img: HTMLImageElement): Promise<void> {
+  if (!img.complete) await heard(img, 'load', 'error');
+}
+
+/* Static in place of a photo until it arrives. */
+function holdPlace(img: HTMLImageElement): void {
+  if (img.parentElement!.querySelector('.fizzle')) return; // it has some
+  const s = layStatic(img.parentElement!, sizeOf(img.parentElement!));
+  s.draw(() => true);
+  arrival(img).then(() => clear(s));
+}
+
+async function assemble(tile: HTMLElement, type: Promise<void>): Promise<void> {
+  const s = layStatic(tile, sizeOf(tile));
+  s.draw(() => true);
+  const img = tile.querySelector('img');
+  let late = !!img;
+  const photo = img && arrival(img).then(() => { late = false; });
+  await Promise.race([Promise.all([photo, type]), wait(PATIENCE)]);
+  if (late) holdPlace(img!);
+  await clear(s);
+}
+
+/* ── Init ─────────────────────────────────────────────────────────────────── */
 function init(): void {
-  stage = document.querySelector<HTMLElement>('.stage');
+  stage = document.querySelector<HTMLElement>('.stage')!;
   if (!stage) return;
-
-  // Hovering a tile fills the nav box's description panel
-  initDescPanel();
-
-  // ...and the panel is pinned on screen, so it serves the tiles below the fold
-  initStickyDesc();
-
-  // Animations on/off (accessibility) — sets html.reduce-motion
-  initAnimToggle();
-
-  // Contact form — AJAX submit via FormSubmit
-  stage.querySelectorAll<HTMLFormElement>('.contact-form').forEach(initContactForm);
-
-  stage.addEventListener('click', onStageClick);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (lightboxOpen) closeLightbox();
-      else if ((history.state as AwayState | null)?.parent) goBackViaHistory(); // essay → Essays
-      else if (openId) goHomeViaHistory();
-      return;
-    }
-    // Keyboard-activate the writeup home bar (role=button).
-    if ((e.key === 'Enter' || e.key === ' ') && (e.target as Element)?.closest?.('[data-home]')) {
-      e.preventDefault();
-      goHomeViaHistory();
-    }
+  all('.writeup', stage).forEach((page) => {
+    pages.set(page.dataset.for!, page);
+    initClips(page);
   });
+  all('.carousel', stage).forEach(initCarousel);
+  initLost(); // pictures that don't arrive get another go
+  initWebp(); // ...and old Macs get the ones they can show
+  initDescPanel(); // hovering a tile fills the nav box's description panel...
+  initStickyDesc(); // ...which is pinned on screen, so it serves the tiles below the fold
+  initAnimToggle(); // animations on/off (accessibility): sets html.reduce-motion
+  all<HTMLFormElement>('.contact-form', stage).forEach(initContactForm);
 
-  // History. On "/" we tag the home base entry and let Back/Forward drive the
-  // home and re-open transitions. On a /p/<slug>/ deep-link the stage carries
-  // data-open-initial: synthesise a home base at "/" *below* this entry, so Back
-  // returns to the home grid within the app, then mark this entry as that view.
-  const openInitial = stage.dataset.openInitial;
-  if (openInitial) {
-    const path = location.pathname + location.search;
-    const isCV = openInitial === 'cv';
-    history.replaceState({ home: true }, '', '/');
-    // An essay (`essays/<slug>`): put its parent page between home and it.
-    const parent = openInitial.includes('/') ? openInitial.split('/')[0] : undefined;
-    if (parent) history.pushState({ home: false, view: 'project', id: parent }, '', `/p/${parent}/`);
-    history.pushState({ home: false, view: isCV ? 'cv' : 'project', id: isCV ? undefined : openInitial, parent }, '', path);
-  } else {
-    // Booting onto the home grid: stamp this entry as the home base even if a
-    // stale away state (e.g. an older build's removed view) was persisted on it.
-    history.replaceState({ home: true }, '');
+  document.addEventListener('pointerdown', onPress);
+  document.addEventListener('mousedown', onMousedown);
+  document.addEventListener('click', dropStray, true); // before anything else hears of it
+  // (Not on the document: an iPhone only reports a tap on a plain part of a page if
+  // something around it, below the body, is listening.)
+  all('.stage, .more-grid').forEach((el) => el.addEventListener('click', onClick));
+  document.addEventListener('keydown', onKeydown);
+  document.addEventListener('pointerover', warm);
+  document.addEventListener('focusin', warm);
+  // They're links, but they press like buttons: a slip of the mouse mustn't
+  // start dragging one instead of opening it. (See global.css too.)
+  document.addEventListener('dragstart', (e) => { if (linkOf(e)) e.preventDefault(); });
+
+  // A /p/<id>/ page arrives with its write-up already showing (see Landing.astro).
+  const initial = stage.dataset.openInitial;
+  const place = (initial && wanted() === initial && places.get(initial)) || 0; // where it was, if this is a reload
+  const type = typefaces().catch(() => {}); // (some hardened browsers have no document.fonts: it's not worth waiting for there)
+  initHistory(initial, type);
+  if (initial) {
+    show(initial, place);
+    setBehind(true);
   }
-  window.addEventListener('popstate', onPopState);
 
-  // "More works" tiles live outside the stage (below the fold), so they get
-  // their own click handler to open their writeup (e.g. Living Lamp).
-  document.querySelector<HTMLElement>('[data-more-grid]')?.addEventListener('click', (e) => {
-    const tile = (e.target as Element).closest<HTMLElement>('.more-tile[data-open]');
-    if (tile?.dataset.open) openProject(tile, tile.dataset.open);
-  });
+  // The photos on screen come first. Once they're in, or taking too long, the others.
+  firstPhotos = initial
+    ? Promise.race([Promise.all(all<HTMLImageElement>('img', pages.get(initial)).slice(0, 2).map(answer)), wait(PATIENCE)])
+    : fetchTiles();
 
-  // The open project's hero is sized to the top-left grid cell — recompute it
-  // when the grid reflows on resize. (CV has no hero; this is then a no-op.)
-  let resizeRAF = 0;
-  window.addEventListener('resize', () => {
-    if (!openId || !stage) return;
-    cancelAnimationFrame(resizeRAF);
-    resizeRAF = requestAnimationFrame(() => {
-      const writeup = stage!.querySelector<HTMLElement>(`.writeup[data-for="${openId}"]`);
-      if (!writeup) return;
-      const cover = writeup.querySelector<HTMLImageElement>('.wrap-hero-img')?.getAttribute('src') ?? null;
-      layoutProjectHero(writeup, cover);
+  // Nothing shows until html.ready (global.css): the home tiles once they're
+  // under static, anything that isn't going to fizzle in once its type is here.
+  if (initial || reduced()) {
+    Promise.race([type, wait(PATIENCE)]).then(() => {
+      if (place) pages.get(initial!)!.scrollTop = place; // again: its words have only now taken their real height
+      root.classList.add('ready');
+      if (!busy) settle(); // the keyboard can't be handed to a page that's still hidden
     });
-  });
-
-  // Cold deep-link (/p/<slug>/): the grid sits under the open write-up, so skip
-  // the load-in fizzle entirely — mark the grid ready, warm the stage overlay,
-  // and open that view instantly (no click origin to ripple from).
-  if (openInitial) {
-    stage.classList.add('ready');
-    ensureOverlay(stage);
-    const isCV = openInitial === 'cv';
-    const tile = document.querySelector<HTMLElement>(`[data-open="${openInitial}"]`);
-    const cover = isCV ? null : (tile?.querySelector<HTMLImageElement>('.tile-img')?.getAttribute('src') ?? null);
-    openView(openInitial, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 }, cover, true);
     return;
   }
-
-  // Load-in: cover every visible tile instantly, reveal the page, then clear
-  // the pixels (reverse of the dissolve) so tiles assemble rather than flick in.
-  // (Reduced motion: just show the grid; warm the overlay for later.)
-  const tiles = visibleTiles();
-  if (reduced()) {
-    stage.classList.add('ready');
-    ensureOverlay(stage);
-    return;
-  }
-  Promise.all(tiles.map((t) => pixelate(t, true, true))).then(() => {
-    stage!.classList.add('ready');
-    setTimeout(() => tiles.forEach(reveal), 60);
-    // Warm the full-stage fizzle overlay while idle so the first project open
-    // doesn't pay the ~thousands-of-cells build cost mid-animation.
-    setTimeout(() => { if (stage) ensureOverlay(stage); }, 400);
-  });
+  all('.landing-grid .tile, .more-tile').forEach((tile) => assemble(tile, type));
+  root.classList.add('ready');
 }
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
-}
+init();

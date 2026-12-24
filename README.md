@@ -7,8 +7,9 @@ redirects there too.
 
 ## Architecture
 
-A **single-page** site — the whole experience lives at `/`. A 3×2 grid of tiles fills the
-viewport, with no nav or routing.
+A **single-page** site: a 3×2 grid of tiles fills the viewport, and every write-up opens over
+it in place. Each write-up also has its own address (`/p/<slug>/`) that can be linked to, and
+the browser's Back and Forward work as they would between ordinary pages.
 
 - **Cell 0** is the contact card; **cells 1, 2 and 4** are project tiles — each caption carries
   a tag chip on its right, blue *university* / orange *personal*, read from the project's
@@ -20,11 +21,11 @@ viewport, with no nav or routing.
   still has somewhere to show a blurb once you've scrolled down to the tiles below the fold.
   On touch screens, where nothing can hover, it's hidden and the Essays card and links take the
   whole cell.
-- **Clicking a project** fizzles the whole grid with a glitchy radial "corruption" wave and
-  reveals the write-up in its place. Every project opens to the **same layout**: its hero image
+- **Clicking a project** sends a ripple of glitchy pixel static out from its tile, with the
+  write-up showing behind it. Every project opens to the **same layout**: its hero image
   lands in the **top-left tile** and the copy wraps around it, with a sticky scrolling-name
   **home bar** along the top. Click the bar (or anywhere off a link/image, or press Escape) to
-  fizzle back home. The dissolve-out and the write-up's fizzle-in happen at once — one motion.
+  fizzle back home, to wherever you'd scrolled to.
 - **cv** opens a full-page CV the same way as a project. The page scrolls freely to reveal more
   tiles below the fold — no buttons at either end. University and personal projects share the
   one grid, told apart by the caption tags.
@@ -38,30 +39,38 @@ viewport, with no nav or routing.
 
 ```
 src/
+  components/
+    Landing.astro        The whole site: builds the 3×2 grid from the `cells`
+                         array (one tile per cell), the tiles below it from
+                         `moreWorks`, and embeds every write-up, hidden. Also
+                         holds the contact card and the 2×2 nav box.
+    TileFace, HomeBar    Two pieces of it: a project tile's face, and the
+                         scrolling name.
+    Texture, Typefaces   What every page's background and lettering need.
   layouts/
-    LandingLayout.astro  The page shell: <head>, fonts, and the <body> that
-                         mounts site.ts. No nav, no marquee, no router — the
-                         whole site is this one page.
+    LandingLayout.astro  The page shell: <head>, typefaces, scripts.
   pages/
-    index.astro          "/" — a thin wrapper around components/Landing.astro,
-                         which builds the 3×2 tile grid from the `cells` array
-                         (one tile per cell) and embeds every opened view's
-                         write-up, hidden. Also holds the contact card and the
-                         2×2 nav box.
+    index.astro          "/": a thin wrapper around Landing.astro.
+    p/                   The same, for each write-up's own address.
+    404.astro            The same again: a broken link lands on home.
+  openable.ts            Which write-ups can be opened.
   styles/
     global.css           All styling, in one place (tokens in :root).
   scripts/
-    site.ts              All behaviour: the radial fizzle (`runStageWave` static
-                         ring + `animateMask` reveal), opening a project with its
-                         hero in the top-left (`openView` / `layoutProjectHero`),
-                         scroll-driven "more works", the hover description panel
-                         and its pinning (`initDescPanel` / `initStickyDesc`),
-                         the animations toggle, the contact form's AJAX
-                         submit, carousels and the lightbox. A single `busy` lock
-                         serialises transitions so rapid clicks can't overlap.
+    site.ts              All behaviour: the pixel fizzle (`ripple` opens a page,
+                         `wash` goes home), opening and closing in step with the
+                         browser's history, the hover description panel and its
+                         pinning, the animations toggle, the contact form,
+                         carousels, the lightbox and the app clips. One `busy`
+                         lock keeps rapid clicks from overlapping.
+    background.ts        The drifting background texture.
   content/
     projects/*.md        The project write-ups (the content itself).
-  content.config.ts      Validates each project's frontmatter.
+    essays/*.md          The essays.
+  content.config.ts      Validates each one's frontmatter.
+scripts/
+  pictures.mjs           Makes lighter copies of the pictures at every build.
+  headings.mjs           Gives write-ups' headings ids that don't clash.
 ```
 
 ### Adding a project
@@ -85,26 +94,30 @@ that matters. Rename the hook back to `pre-commit` to turn the mirror on again.
 
 - **Image galleries** inside a project's Markdown: `<div class="img-grid">` (3-up square
   crops), `<div class="hero-pair">` (2-up 3:2), or `<div class="hero-trio">`. Any image in a
-  project body opens in the lightbox when clicked, and a `<div class="carousel">` of `<img>`
-  tags becomes a swipeable slideshow.
+  project body opens in the lightbox when clicked (or tabbed to, then Enter), so give each one an
+  `alt` that says what it shows. A `<div class="carousel">` of `<img>` tags becomes a swipeable
+  slideshow.
+- **Pictures** go in `public/images/` and need no resizing: every build gives the page lighter
+  copies to choose from, to suit each screen. (`npm run dev` shows the originals.)
 
 ### Fonts
 
-Loaded from Adobe Fonts (Typekit kit `var1bvf`, linked in `LandingLayout.astro`). The two main
+Loaded from Adobe Fonts (the kit's address is in `src/type.ts`). The two main
 families are set via CSS custom properties in `src/styles/global.css` — `--nav-font` (tile
 titles / labels) and `--body-font` (write-up + form copy); the contact name uses
 `lores-9-plus-narrow` directly. To use a new font, first add it to the kit at fonts.adobe.com,
-then reference its CSS family name. (Run `list_kit_fonts` / check the kit to see what's loaded.)
+then reference its CSS family name. Rebuild the site after any change to the kit: pages fetch the
+first screen's font files early, from addresses noted down when they're built.
 
 ### Contact form
 
 The top-left tile is a contact card: a `lores-9-plus-narrow` name, a short blurb, and
 a message box. Clicking the name or blurb jumps focus into the message field. The form posts
-directly to [FormSubmit](https://formsubmit.co)'s AJAX endpoint (`https://formsubmit.co/ajax/<email>`),
+directly to [FormSubmit](https://formsubmit.co)'s AJAX endpoint (`https://formsubmit.co/ajax/<alias>`),
 so the page never navigates away. The **send button lives inside the message box and doubles as
 the status display** (`initContactForm` in `site.ts`): red "send" → blue working dots → blue
-"sent"/"error" → fades back to "send"/"retry". The destination address is set via
-`CONTACT_EMAIL` near the top of `index.astro`.
+"sent"/"error" → fades back to "send"/"retry". The destination is `FORMSUBMIT_ALIAS`, near the
+top of `src/components/Landing.astro`.
 
 > **First send needs activation:** FormSubmit emails a one-time confirmation link to
 > `CONTACT_EMAIL` the very first time the form is submitted. Until someone clicks that link,

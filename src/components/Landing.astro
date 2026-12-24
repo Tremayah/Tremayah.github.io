@@ -3,10 +3,16 @@
     embedded (hidden) + the "more works" grid below the fold. All behaviour lives
     in site.ts.
 
-    `openId` (optional): when set (the /p/[slug] deep-link routes pass it), the
-    stage carries data-open-initial so site.ts boots straight into that view —
-    instantly, no fizzle. On "/" it's unset and the site opens on the home grid. */
+    `openId` (optional): when set (the /p/[slug] deep-link routes pass it), that
+    write-up is already open in the page as it's sent, so it shows straight away
+    and without the script; data-open-initial tells site.ts which one it is. On
+    "/" it's unset and the site opens on the home grid.
+
+    Everything that opens or leaves a page is a real link, to that page's own
+    address; site.ts catches a plain click and plays the page change instead. */
 import { getCollection, render } from 'astro:content';
+import HomeBar from './HomeBar.astro';
+import TileFace from './TileFace.astro';
 import { OPENABLE_IDS } from '../openable';
 import { getEssays } from '../essays';
 
@@ -124,6 +130,7 @@ const aboutCopy = [
 // posts through the FormSubmit alias below and never exposes it.
 const CONTACT_LEAD = 'Message me in the box above, or email ';
 const CONTACT_EMAIL = 'raphael.murraybrowne@gmail.com';
+const [emailName, emailHost] = CONTACT_EMAIL.split('@'); // if it has to break over two lines, it's before the @
 
 // FormSubmit alias — keeps the real address out of the page source (manage at formsubmit.co).
 const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
@@ -159,7 +166,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                   <form
                     class="contact-form"
                     data-contact-form
-                    action={`https://formsubmit.co/ajax/${FORMSUBMIT_ALIAS}`}
+                    action={`https://formsubmit.co/${FORMSUBMIT_ALIAS}`}
                     method="POST"
                   >
                     <input type="hidden" name="_subject" value="New message — portfolio (tremayah.com)" />
@@ -177,13 +184,14 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                       type="email"
                       name="email"
                       placeholder="Email address (optional)"
+                      aria-label="Email address (optional)"
                       autocomplete="email"
                     />
                     <div
                       class="contact-message-wrap"
                       data-desc="Tell me what you think! Message me privately and directly. Any messages sent without an email address are anonymous and one way."
                     >
-                      <textarea class="contact-message" name="message" placeholder="Message" rows={3} required></textarea>
+                      <textarea class="contact-message" name="message" placeholder="Message" aria-label="Message" rows={3} required></textarea>
                       {/* The label reads "send anonymously" while there's a message
                           but no email address — site.ts keeps it in step, and the
                           button widens to fit (see .contact-submit). */}
@@ -193,6 +201,8 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                       </button>
                     </div>
                     <p class="contact-caption">Messages sent without an email address are one-way and anonymous.</p>
+                    {/* Reads the button's result out to screen readers. */}
+                    <p class="contact-status" role="status"></p>
                   </form>
                   {/* The bio, shown under the form in the single-column (≤680px)
                       view. On desktop the contact cell is a fixed half-height with
@@ -200,7 +210,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                       in the dedicated about tile instead. */}
                   <div class="contact-welcome" data-focus-message>
                     {aboutCopy.map((t) => <p>{t}</p>)}
-                    <p class="about-contact">{CONTACT_LEAD}<a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>
+                    <p class="about-contact">{CONTACT_LEAD}<a href={`mailto:${CONTACT_EMAIL}`}>{emailName}<wbr />@{emailHost}</a></p>
                   </div>
                 </div>
               </div>
@@ -232,10 +242,10 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                     hover blurb is written here rather than taken from the
                     frontmatter description — that one is the essays' own
                     subtitle, too long and too specific for a one-line hint. */}
-                <button class="nav-essays" type="button" data-open="essays" data-desc="A collection of essays I've written.">
+                <a class="nav-essays" href="/p/essays/" data-open="essays" tabindex="0" data-desc="A collection of essays I've written.">
                   <span class="nav-essays-label">{essays.title}</span>
                   <span class="nav-essays-hint">read →</span>
-                </button>
+                </a>
                 {/* Links quad: Instagram, LinkedIn, the CV page, and the
                     animations toggle in the fourth slot. Same red→blue
                     treatment, smaller. */}
@@ -245,6 +255,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                     href="https://www.instagram.com/rmb_is_designing/"
                     target="_blank"
                     rel="noopener noreferrer"
+                    tabindex="0"
                     aria-label="Instagram — @rmb_is_designing"
                     title="Instagram"
                     data-desc="My Instagram — @rmb_is_designing."
@@ -258,6 +269,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                     href="https://www.linkedin.com/in/rmbdesign"
                     target="_blank"
                     rel="noopener noreferrer"
+                    tabindex="0"
                     aria-label="LinkedIn — rmbdesign"
                     title="LinkedIn"
                     data-desc="My LinkedIn profile."
@@ -266,7 +278,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                       <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.225 0z" />
                     </svg>
                   </a>
-                  <button class="nav-mini nav-mini--cv" type="button" data-action="cv" data-desc="My CV — education, skills, and experience."><span class="nav-mini-label">cv</span></button>
+                  <a class="nav-mini nav-mini--cv" href="/p/cv/" data-open="cv" tabindex="0" data-desc="My CV — education, skills, and experience."><span class="nav-mini-label">cv</span></a>
                   {/* The animations toggle, in the slot that used to be blank.
                       Still a real checkbox (visually hidden) rather than a
                       button, so it stays keyboard- and screen-reader-operable
@@ -299,7 +311,7 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
                 <div class="about-card">
                   <div class="about-body">
                     {aboutCopy.map((t) => <p>{t}</p>)}
-                    <p class="about-contact">{CONTACT_LEAD}<a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>
+                    <p class="about-contact">{CONTACT_LEAD}<a href={`mailto:${CONTACT_EMAIL}`}>{emailName}<wbr />@{emailHost}</a></p>
                   </div>
                 </div>
               </div>
@@ -307,19 +319,9 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
           }
           // photo tile
           return (
-            <button class="tile tile--photo" data-open={t.id} data-desc={t.desc} type="button">
-              {isUC(t.id) && <span class="uc-badge">under construction</span>}
-              <span class="tile-media">
-                <img class="tile-img" src={t.cover} alt="" loading="eager" decoding="async" />
-                {t.date && <span class="tile-date">{t.date}</span>}
-              </span>
-              <span class="tile-name">
-                <span class="tile-title">{t.title}</span>
-                {t.format && <span class="tile-tag" data-format={t.format}>{t.format}</span>}
-                {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}
-                <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
-              </span>
-            </button>
+            <a class="tile tile--photo" href={`/p/${t.id}/`} data-open={t.id} tabindex="0" data-desc={t.desc}>
+              <TileFace tile={t} underConstruction={isUC(t.id)} first={!openId} />
+            </a>
           );
         })()}
       </li>
@@ -328,7 +330,9 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
 
   {/* Hidden writeups, revealed in place when a tile is opened. Each opens with
       a sticky scrolling-name bar at the top (the "home" control) that fizzles
-      in as part of the page; the body wraps around the hero image below it. */}
+      in as part of the page; the body wraps around the hero image below it (the
+      project's tile image again). The tabindex lets site.ts hand each one the
+      keyboard as it opens, so Space and the arrow keys scroll it. */}
   <div class="writeups">
     {writeups.map((w) => {
       const Body = w.Content;
@@ -336,35 +340,43 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
       return (
         // The Essays page is a reading page: clicks on it don't close it (the
         // home bar is the way out) — see data-no-click-close in site.ts.
-        <article class="writeup" data-for={w.id} data-no-click-close={isEssays ? '' : undefined} hidden>
-          <div class="writeup-bar" data-home role="button" tabindex="0" aria-label="Back to home">
-            <span class="writeup-bar-track" aria-hidden="true">
-              {Array.from({ length: 14 }).map(() => (
-                <span class="writeup-bar-item">Raphael Murray-Browne</span>
-              ))}
-            </span>
-          </div>
-          <div class="writeup-inner">
-            {isUC(w.id) && <p class="uc-notice">under construction — this write-up is still being finished</p>}
-            <h2 class="writeup-title">{w.entry.data.title}</h2>
-            <p class="project-desc">{w.entry.data.description}</p>
-            {isEssays ? (
-              <ul class="essay-grid">
-                {essayList.map((e) => (
-                  <li>
-                    <button class="essay-tile" type="button" data-open-essay={e.id}>
-                      <span class="essay-tile-title">{e.title}</span>
-                      <span class="essay-tile-meta">
-                        <span>{e.words.toLocaleString('en-GB')} words</span>
-                        <span>{e.date}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div class="project-body"><Body /></div>
-            )}
+        <article class="writeup" data-for={w.id} aria-label={w.entry.data.title} tabindex="-1" data-no-click-close={isEssays ? '' : undefined} hidden={w.id !== openId}>
+          <div class="writeup-page">
+            <HomeBar />
+            <div class="writeup-inner">
+              {w.entry.data.cover && (
+                <div class="wrap-hero" aria-hidden="true">
+                  <img
+                    class="wrap-hero-img"
+                    src={w.entry.data.cover}
+                    alt=""
+                    loading={w.id === openId ? undefined : 'lazy'}
+                    fetchpriority={w.id === openId ? 'high' : undefined}
+                    decoding="sync"
+                  />
+                </div>
+              )}
+              {isUC(w.id) && <p class="uc-notice">under construction — this write-up is still being finished</p>}
+              <h2 class="writeup-title">{w.entry.data.title}</h2>
+              <p class="project-desc">{w.entry.data.description}</p>
+              {isEssays ? (
+                <ul class="essay-grid">
+                  {essayList.map((e) => (
+                    <li>
+                      <a class="essay-tile" href={`/p/${e.id}/`} data-open={e.id} tabindex="0">
+                        <span class="essay-tile-title">{e.title}</span>
+                        <span class="essay-tile-meta">
+                          <span>{e.words.toLocaleString('en-GB')} words</span>
+                          <span>{e.date}</span>
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div class="project-body"><Body /></div>
+              )}
+            </div>
           </div>
         </article>
       );
@@ -376,21 +388,17 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
     {essayList.map((e) => {
       const Body = e.Content;
       return (
-        <article class="writeup writeup--essay" data-for={e.id} data-no-click-close hidden>
-          <div class="writeup-bar" data-home role="button" tabindex="0" aria-label="Back to home">
-            <span class="writeup-bar-track" aria-hidden="true">
-              {Array.from({ length: 14 }).map(() => (
-                <span class="writeup-bar-item">Raphael Murray-Browne</span>
-              ))}
-            </span>
-          </div>
-          <div class="essay-back-wrap">
-            <button class="essay-back" type="button" data-back>← essays</button>
-          </div>
-          <div class="writeup-inner">
-            <h2 class="writeup-title">{e.title}</h2>
-            <p class="essay-meta">{e.date} · {e.words.toLocaleString('en-GB')} words</p>
-            <div class="project-body essay-body"><Body /></div>
+        <article class="writeup writeup--essay" data-for={e.id} aria-label={e.title} tabindex="-1" data-no-click-close hidden={e.id !== openId}>
+          <div class="writeup-page">
+            <HomeBar />
+            <div class="essay-back-wrap">
+              <a class="essay-back" href="/p/essays/" data-back tabindex="0">← essays</a>
+            </div>
+            <div class="writeup-inner">
+              <h2 class="writeup-title">{e.title}</h2>
+              <p class="essay-meta">{e.date} · {e.words.toLocaleString('en-GB')} words</p>
+              <div class="project-body essay-body"><Body /></div>
+            </div>
           </div>
         </article>
       );
@@ -403,22 +411,12 @@ const FORMSUBMIT_ALIAS = '6d3f3fafc8f33af8dd86131575fc6736';
     description panel stays pinned on screen (see initStickyDesc in site.ts) so
     these tiles have somewhere to show their blurbs. Add more entries above and
     they flow into new rows. */}
-<section class="more-grid" data-more-grid>
+<section class="more-grid">
   {moreWorks.map((t) => (
     t.kind === 'photo' ? (
-      <button class="more-tile more-tile--photo" type="button" data-open={t.id} data-desc={t.desc}>
-        {isUC(t.id) && <span class="uc-badge">under construction</span>}
-        <span class="tile-media">
-          <img class="tile-img" src={t.cover} alt="" loading="lazy" decoding="async" />
-          {t.date && <span class="tile-date">{t.date}</span>}
-        </span>
-        <span class="tile-name">
-          <span class="tile-title">{t.title}</span>
-          {t.format && <span class="tile-tag" data-format={t.format}>{t.format}</span>}
-          {t.stage && <span class="tile-tag" data-stage={t.stage}>{t.stage}</span>}
-          <span class="tile-tag" data-tag={t.scope}>{t.scope}</span>
-        </span>
-      </button>
+      <a class="more-tile more-tile--photo" href={`/p/${t.id}/`} data-open={t.id} tabindex="0" data-desc={t.desc}>
+        <TileFace tile={t} underConstruction={isUC(t.id)} />
+      </a>
     ) : (
       // Not-yet-written-up stub (Trebuchet): laid out like a photo tile, but
       // with an empty grey panel where the cover would go, so its caption band

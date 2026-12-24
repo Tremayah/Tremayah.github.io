@@ -36,6 +36,6 @@ const { slug, title, description, image } = Astro.props as {
 };
 ---
 
-<LandingLayout title={title} description={description} image={image}>
+<LandingLayout title={title} description={description} image={image} writeupOpen>
   <Landing openId={slug} />
 </LandingLayout>

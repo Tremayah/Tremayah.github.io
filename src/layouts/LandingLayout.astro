@@ -2,24 +2,33 @@
 /*  Shell for the single-page site.
 
     The whole experience is one page: a grid of tiles with every project's
-    writeup embedded and revealed in place (see index.astro + site.ts). No nav,
-    no marquee, no router — clicking never navigates away. */
+    writeup embedded and revealed in place (see Landing.astro + site.ts). No nav,
+    no router — clicking never navigates away.
+
+    Everything the first screen needs comes in this one file: the stylesheet and
+    the scripts are written into the page (see astro.config.mjs), so nothing has
+    to be fetched before it can be drawn but the photos and the typefaces. */
 import '../styles/global.css';
+import Texture from '../components/Texture.astro';
+import Typefaces from '../components/Typefaces.astro';
 
 interface Props {
   title: string;
   description?: string;
   image?: string;
+  writeupOpen?: boolean; // the page arrives with a write-up already open (/p/…)
 }
 
 const {
   title,
   description = 'Portfolio of Raphael Murray-Browne — product designer.',
   image = '/images/exploration/lamp-corian.jpg',
+  writeupOpen = false,
 } = Astro.props;
 
-// Absolute URLs for link-preview cards (Astro.site = https://tremayah.com).
-const canonical = new URL(Astro.url.pathname, Astro.site);
+// Absolute URLs for link-preview cards (Astro.site = https://tremayah.com). The
+// 404 page is the home page, so it gives home's.
+const canonical = new URL(Astro.url.pathname.replace(/^\/404\/?$/, '/'), Astro.site);
 const ogImage = new URL(image, Astro.site);
 
 // Structured data for search engines (never rendered): whose site this is, so
@@ -68,7 +77,7 @@ const identity = Astro.url.pathname === '/' && {
 ---
 
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" class:list={[writeupOpen && 'view-open']}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -99,17 +108,15 @@ const identity = Astro.url.pathname === '/' && {
   <meta name="twitter:description" content={description} />
   <meta name="twitter:image" content={ogImage} />
   {identity && <script is:inline type="application/ld+json" set:html={JSON.stringify(identity)} />}
-  <!-- Warm the font host's connection (once for the CSS, once CORS for the
-       font files themselves) before the render-blocking kit CSS is requested. -->
-  <link rel="preconnect" href="https://use.typekit.net" />
-  <link rel="preconnect" href="https://use.typekit.net" crossorigin />
-  <link rel="stylesheet" href="https://use.typekit.net/var1bvf.css" />
+  <Typefaces />
+  {/* The photos on screen come first: until they're in, the others wait (see
+      .photos-first in global.css). site.ts takes this off again; the timer is
+      in case it can't. */}
+  <script is:inline>(c => { c.add('js', 'photos-first'); setTimeout(() => c.remove('photos-first'), 4000); })(document.documentElement.classList)</script>
 </head>
 <body class="landing-page">
   <slot />
-  <script>
-    import '../scripts/site.ts';
-    import '../scripts/background.ts';
-  </script>
+  <script src="../scripts/site.ts"></script>
+  <Texture />
 </body>
 </html>

@@ -36,14 +36,23 @@ The files that matter:
 
 - `src/components/Landing.astro` — **the whole app**: builds the grid from the `cells` array
   (one tile per cell) and embeds every openable write-up, hidden.
-  Takes an optional `openId` prop → `data-open-initial` on the stage, so a deep-link boots
-  straight into that view. `FORMSUBMIT_ALIAS` and `UNDER_CONSTRUCTION` live up top.
+  Takes an optional `openId` prop → `data-open-initial` on the stage, so a deep link arrives
+  with that write-up already showing. `FORMSUBMIT_ALIAS` and `UNDER_CONSTRUCTION` live up top.
+  Two pieces of it have their own files: `TileFace.astro` (what a project tile shows) and
+  `HomeBar.astro` (the scrolling name).
 - `src/pages/index.astro` — thin wrapper: `<LandingLayout><Landing /></LandingLayout>`.
 - `src/pages/p/[slug].astro` — pre-renders a real page per openable id (`getStaticPaths` over
   `src/openable.ts`), passing `openId` + the project's own title/description/OG image.
 - `src/openable.ts` — single source of truth for the openable/deep-linkable ids.
-- `src/scripts/site.ts` — all behaviour (see the model below); `pushAway`/`pathFor` keep the
-  URL (`/` ⇄ `/p/<slug>/`) and `document.title` in step; cold deep-links open instantly.
+- `src/scripts/site.ts` — all behaviour (see the model below). The browser's history is the
+  record of what's open, and the page follows it (`wanted` → `sync`); cold deep links open
+  instantly.
+- `src/scripts/background.ts` — the drifting dithered texture (WebGL, drawn small, 16 times a
+  second); `Texture.astro` puts it on a page.
+- `src/type.ts` — the Adobe Fonts kit, and the faces the first screen waits for;
+  `Typefaces.astro` loads them.
+- `scripts/pictures.mjs` — a build step that makes lighter copies of every picture (see What
+  keeps it fast).
 - `src/styles/global.css` — all styling; design tokens in `:root` (`--grid-gap`, `--grid-pad`,
   `--cap` caption-band height, `--stage-h` stage height, `--marquee-h`, colours).
 
@@ -73,15 +82,18 @@ The files that matter:
   nothing can hover, so the panel is hidden outright and the Essays card + links quad take the
   whole nav cell — side by side in a wide cell, stacked in a portrait one (a container query on
   the cell, above the mobile breakpoint only).
-- **Opening a project** (`openView`): the *whole* stage fizzles (radial wave) and the project's
-  **hero image appears in the TOP-LEFT**, with the copy wrapping around it — the same layout
-  for every project, regardless of which tile was clicked. The opened write-up carries a sticky
+- **Opening a project** (`openView`): the *whole* screen fizzles (a ripple from the clicked
+  tile) and the project's **hero image appears in the TOP-LEFT**, with the copy wrapping around
+  it — the same layout for every project, regardless of which tile was clicked. Tiles, cards and
+  bars are real links (`<a href data-open>`, `data-home`, `data-back`), so ⌘-click, "copy link"
+  and visitors without JavaScript all work; a plain click is caught and played as a page change.
+  The page behind keeps its scroll, so closing lands where you were. The opened write-up carries a sticky
   **home bar** at the top (the scrolling name); click it (or anywhere off a link/image) to go
   home. **cv** opens the same way but full-page (no hero). The clicked tile does **not** persist
   any more (no "sliced title").
 - **more works** = the homepage scrolls; scrolling down reveals extra `.more-grid` tiles below.
   No buttons either end — the page just scrolls, and the pinned description panel follows.
-  Topography Table (the personal project) lives here alongside the university work.
+  Panopsis (a personal project) lives here alongside the university work.
 - **Essays** (`/p/essays/`) is a grid of tiles (title · word count · month written), built in
   `Landing.astro` from `src/content/essays/*.md` via `src/essays.ts` — newest first by the
   `written: "YYYY-MM"` frontmatter (`order` breaks same-month ties); word count is computed
@@ -94,19 +106,60 @@ The files that matter:
   stray click on the text doesn't close them. Essay text is Raphael's own, verbatim from his
   Google Docs — don't paraphrase or summarise it on the page. The plain-text export doesn't
   cover `src/content/essays/` (it only reads `projects/`).
-- **Short viewports.** The stage is `--stage-h` = `max(100dvh, 46rem)`, not a bare `100dvh`:
-  below ~736px the rows are shorter than the contact card and about copy need and both clip
+- **Short viewports.** The stage is `--stage-h` = `max(var(--screen), 46rem)`, not a bare
+  screen height (`--screen` is `100dvh`, or `100vh` in browsers too old for that: use it, not
+  either unit): below ~736px the rows are shorter than the contact card and about copy need and both clip
   (an ordinary ~660px laptop window was already losing the message box). Short screens get a
   stage a little taller than the window and a little scrolling instead. `.more-grid` rows read
-  the same token, and an open `.writeup` is pinned to `100dvh` so it can't run past the fold
+  the same token, and an open `.writeup` is pinned to `--screen` so it can't run past the fold
   while page scroll is locked.
-- **Robustness:** one `busy` lock serialises every transition (open/close) so spam-clicking
-  can't overlap waves. Animations honour `prefers-reduced-motion` and the toggle
+- **Robustness:** every page change runs through `change()`, one at a time under a `busy` lock,
+  so spam-clicking can't overlap waves. A link clicked meanwhile (`next`), or Back, isn't lost:
+  the static runs `HURRY` times faster to its end, then goes there. The second half of a double
+  click or tap is dropped instead (`stray`), or it would act on whatever has just arrived.
+  Animations honour `prefers-reduced-motion` and the toggle
   (`html.reduce-motion` → instant, no wave). On narrow screens (`≤680px`) the grid becomes a
   single-column scroller and an opened view is a full-screen overlay (`compact()` → instant).
-- **The fizzle**: `runStageWave` (a stage-level pixel "static" ring) + `animateMask` (a radial
-  mask that reveals/hides the write-up under the ring). Tunables: `SPREAD`, `HOLD`, `JITTER`,
-  `PX` (pixel-cell size).
+- **The fizzle**: flat, background-coloured cells snapping on and off. Each layer is one small
+  `<canvas>` with a pixel per cell (`layStatic`), so it costs the same however much it covers.
+  `ripple` opens a page: a ring of static travels out from the tile, and the new page shows
+  inside it through a `clip-path` circle whose edge the ring hides. `wash` (`cover`, swap,
+  `clear`, in random waves) goes home and changes clip, and its second half is the load-in.
+  `play` is the clock: a slow frame holds the animation up rather than skipping it ahead.
+  Tunables: `PX` (cell size), `SPREAD`, `HOLD`, `JITTER`, `STAGGER`, `BUCKETS`.
+- **Pictures in a write-up** enlarge with a click, or with Enter once tabbed to (`layOut` makes
+  them reachable). One lost to a bad connection is asked for again (`onLost`), since the page is
+  never reloaded. On a device saving its battery the clips won't start by themselves, so they
+  count as paused and the button says "play" (`startClip`).
+- **The texture** (`background.ts`) is faint see-through shading over the page's own background,
+  not pale paint, so words stay readable if an extension or a phone has made the page dark. The
+  static reads its colour off the page (`ink`) for the same reason.
+- **Broken links** land on home (`404.astro`), at home's address.
+- **Printing** a write-up gives clean pages: the name once, every carousel picture, no clips or
+  buttons (`@media print`, at the foot of `global.css`).
+
+## What keeps it fast
+
+Worth knowing before changing how pages load or open:
+
+- **A shut write-up costs nothing.** They're all in the page, but `hidden`, so the browser never
+  lays them out. Anything added to one must stay still until it's open (as the clips do).
+- **One file per page.** The stylesheet and scripts are written into the HTML
+  (`astro.config.mjs`), so only photos and typefaces are fetched.
+- **The photos on screen go first.** GitHub Pages sends everything at once and ignores
+  `fetchpriority`, so the rest are held back until those are in: `html.photos-first` keeps them
+  from the browser, `fetchTiles` lets them go. An open write-up's other pictures then arrive two
+  at a time (`fetchRest`), ahead of a home page waiting behind it.
+- **The build resizes pictures.** Write `<img src="/images/…">` as ever: the built page gets its
+  size and a choice of WebP copies (`/_img/<width>/…`). `npm run dev` shows the originals, and
+  so do Macs too old for WebP (`initWebp`), which is one reason to add photos as JPEGs.
+- **Typefaces never hold the page up.** The kit loads in the background, and the first screen's
+  files are fetched alongside it, at addresses read out of the kit when the site is built. So
+  after changing the kit, push something to rebuild.
+- **The click is prepared for.** Resting on a tile fetches its first pictures (`warm`); pressing
+  the mouse lays the page out unseen (`onPress`), so the ripple starts without a hitch.
+- **Nothing shows until `html.ready`**, so tiles don't flash before their static. If the script
+  breaks they appear after 2.5s anyway; with scripts off, straight away.
 
 Projects are markdown in `src/content/projects/*.md` — the **source of truth**; the site builds
 from them.
@@ -167,6 +220,20 @@ it, delete the page, `public/images/christmas/` and `firebase/`; Raphael deletes
   and rAF-driven state can't be observed there — assert on `preview_eval` DOM measurements and
   end states, not on mid-animation reads. `preview_screenshot` can also return a stale frame.
 - The Astro **dev toolbar** (dark pill, bottom-centre) is dev-only and never ships.
+- **Chromium drops `history.replaceState` while a page is closing**, so how far down each page
+  was, home included, is kept in `sessionStorage` (`places` in `site.ts`), not in the history.
+- **Browsers from before 2023 hold `popstate` back** until every picture has arrived, so until
+  then `initHistory` looks for itself (`looking`). Don't tidy it away.
+- **Safari 15 has no container units** (`cqi`). `@supports not (width: 1cqi)`, near the foot of
+  `global.css`, is its fallback: anything newly sized in `cqi` needs a line there too.
+- **Privacy extensions and hardened browsers take things away**: canvases, storage, CSS
+  animations, even `document.fonts`. The site does without each one, but only because nothing
+  waits on it: anything that does needs a way out (a timer, a `catch`), or the page stays blank
+  or jams.
+- **Safari's Tab key passes over links** unless they have a `tabindex`, so every tile, card, bar
+  and button that's really a link carries `tabindex="0"`.
+- **`.more-grid` needs its `isolation: isolate`.** Without it, the dates on its tiles show
+  through an open write-up.
 
 ## Reading PDF mockups / design specs
 

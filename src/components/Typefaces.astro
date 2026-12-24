@@ -1,0 +1,17 @@
+---
+/*  The typefaces, for a page's <head>. The kit is fetched straight away but
+    doesn't hold the page up: it's marked as a print stylesheet, which browsers
+    never wait for, and switched on once it's in. (Left as an ordinary one, a slow
+    or stuck reply from Adobe would leave the whole site blank.) If it can't be
+    had at all, it goes, so site.ts knows not to wait for it. With no script to
+    switch it on, it loads the ordinary way. */
+import { KIT } from '../type';
+import { fontFiles } from '../fontFiles';
+const files = await fontFiles();
+---
+
+<link rel="preload" href={KIT} as="style" />
+{files.map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
+<link rel="preconnect" href="https://p.typekit.net" />
+<link rel="stylesheet" href={KIT} media="print" onload="this.onload=null;this.media='all'" onerror="this.remove()" data-kit />
+<noscript><link rel="stylesheet" href={KIT} /></noscript>
