@@ -1,12 +1,15 @@
 ---
 /*  The home bar: the name scrolling across the top of every page but home, and
     the way back there (a click anywhere on it). Twelve copies, because its
-    animation (.writeup-bar-track in global.css) slides by one of them and
-    starts over. */
+    animation (.writeup-bar-item in global.css) slides each of them along by its
+    own width and starts over. Only the first is really there: the CSS draws the
+    others, or searching a page for a word like "own" would stop at every copy. */
+const NAME = 'Raphael Murray-Browne';
 ---
 
-<a class="writeup-bar" href="/" data-home tabindex="0" aria-label="Back to home">
+<a class="writeup-bar" href="/" data-home tabindex="0" aria-label="Back to home" translate="no">
   <span class="writeup-bar-track" aria-hidden="true">
-    {Array.from({ length: 12 }, () => <span class="writeup-bar-item">Raphael Murray-Browne</span>)}
+    <span class="writeup-bar-item">{NAME}</span>
+    {Array.from({ length: 11 }, () => <span class="writeup-bar-item" data-name={NAME}></span>)}
   </span>
 </a>

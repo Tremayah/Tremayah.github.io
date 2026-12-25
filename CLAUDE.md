@@ -106,9 +106,10 @@ The files that matter:
   stray click on the text doesn't close them. Essay text is Raphael's own, verbatim from his
   Google Docs — don't paraphrase or summarise it on the page. The plain-text export doesn't
   cover `src/content/essays/` (it only reads `projects/`).
-- **Short viewports.** The stage is `--stage-h` = `max(var(--screen), 46rem)`, not a bare
-  screen height (`--screen` is `100dvh`, or `100vh` in browsers too old for that: use it, not
-  either unit): below ~736px the rows are shorter than the contact card and about copy need and both clip
+- **Short viewports.** The stage is `--stage-h`: the screen's height, but never under `46rem`.
+  (`--screen` is `100dvh`, or `100vh` in browsers too old for that: use it, not either unit. The
+  stage alone takes `100svh`, which holds still while a tablet's toolbar slides away.) Below
+  ~736px the rows are shorter than the contact card and about copy need and both clip
   (an ordinary ~660px laptop window was already losing the message box). Short screens get a
   stage a little taller than the window and a little scrolling instead. `.more-grid` rows read
   the same token, and an open `.writeup` is pinned to `--screen` so it can't run past the fold
@@ -127,10 +128,16 @@ The files that matter:
   `clear`, in random waves) goes home and changes clip, and its second half is the load-in.
   `play` is the clock: a slow frame holds the animation up rather than skipping it ahead.
   Tunables: `PX` (cell size), `SPREAD`, `HOLD`, `JITTER`, `STAGGER`, `BUCKETS`.
+- **Keeping your place.** Turn a phone on its side, or drag the window narrower, and what's across the
+  middle of the screen stays there (`placeNow`, `backTo`): in a write-up (`initPlace`), and at home,
+  whose place is noted when a write-up covers it and put back after. Browsers only do this for the page
+  itself, not for a box that scrolls inside it.
 - **Pictures in a write-up** enlarge with a click, or with Enter once tabbed to (`layOut` makes
-  them reachable). One lost to a bad connection is asked for again (`onLost`), since the page is
-  never reloaded. On a device saving its battery the clips won't start by themselves, so they
-  count as paused and the button says "play" (`startClip`).
+  them reachable). On an Android phone, Back shuts one again (`CloseWatcher`). One lost to a bad
+  connection is asked for again (`onLost`), since the page is never reloaded, and so are the
+  typefaces (`refetchType`, `Typefaces.astro`). On a device saving its battery the clips won't
+  start by themselves, so they count as paused and the button says "play" (`startClip`). They wait to be
+  asked for someone saving data, too (`saving`).
 - **The texture** (`background.ts`) is faint see-through shading over the page's own background,
   not pale paint, so words stay readable if an extension or a phone has made the page dark. The
   static reads its colour off the page (`ink`) for the same reason.
@@ -153,11 +160,17 @@ Worth knowing before changing how pages load or open:
 - **The build resizes pictures.** Write `<img src="/images/…">` as ever: the built page gets its
   size and a choice of WebP copies (`/_img/<width>/…`). `npm run dev` shows the originals, and
   so do Macs too old for WebP (`initWebp`), which is one reason to add photos as JPEGs.
-- **Typefaces never hold the page up.** The kit loads in the background, and the first screen's
-  files are fetched alongside it, at addresses read out of the kit when the site is built. So
-  after changing the kit, push something to rebuild.
+- **Typefaces never hold the page up.** The kit loads in the background (`Typefaces.astro`), and the
+  first screen's files are fetched alongside it, at addresses read out of the kit when the site is
+  built. So after changing the kit, push something to rebuild. The kit asks for a second file in turn,
+  from `p.typekit.net`, which only counts visits. Nothing may wait for that one or mind losing it: ad
+  blockers often stop it, and a stylesheet `<link>` then says that the whole kit has failed.
 - **The click is prepared for.** Resting on a tile fetches its first pictures (`warm`); pressing
   the mouse lays the page out unseen (`onPress`), so the ripple starts without a hitch.
+- **What moves by itself repaints nothing else.** The page being read holds the texture's graphics
+  canvas itself: Safari paints a mere copy in with everything around it, photos and all, 16 times
+  a second. And the sliding name is twelve small pieces, as Safari works out one very wide piece
+  again at every frame.
 - **Nothing shows until `html.ready`**, so tiles don't flash before their static. If the script
   breaks they appear after 2.5s anyway; with scripts off, straight away.
 
@@ -222,16 +235,30 @@ it, delete the page, `public/images/christmas/` and `firebase/`; Raphael deletes
 - The Astro **dev toolbar** (dark pill, bottom-centre) is dev-only and never ships.
 - **Chromium drops `history.replaceState` while a page is closing**, so how far down each page
   was, home included, is kept in `sessionStorage` (`places` in `site.ts`), not in the history.
+- **Home isn't always beneath a `/p/` page.** It's put there on arrival (`arrive` in `site.ts`), but
+  not until the page has been drawn and everything's in: a link to some words on it (`#:~:text=…`,
+  as Google's can be) comes to nothing if the address changes before the browser has found them.
+  And Chrome loses it from a tab that's 50 steps deep. So `leave` looks before it steps back
+  (`isBeneath`), or going home would leave the site.
 - **Browsers from before 2023 hold `popstate` back** until every picture has arrived, so until
   then `initHistory` looks for itself (`looking`). Don't tidy it away.
+- **Safari gives a lost preload straight back.** Ask again for a file that a `<link rel="preload">` failed to
+  get and it fails again at once, without going to the network. Ask at a slightly different address
+  (`refetchType` adds a `&`).
 - **Safari 15 has no container units** (`cqi`). `@supports not (width: 1cqi)`, near the foot of
   `global.css`, is its fallback: anything newly sized in `cqi` needs a line there too.
 - **Privacy extensions and hardened browsers take things away**: canvases, storage, CSS
   animations, even `document.fonts`. The site does without each one, but only because nothing
   waits on it: anything that does needs a way out (a timer, a `catch`), or the page stays blank
   or jams.
+- **An iPhone changes whatever it isn't told to leave alone**, and Safari on a Mac shows none of it. It enlarges
+  the wider paragraphs when held sideways (`text-size-adjust`), draws its own look over any button with a
+  coloured background (`appearance: none`) and zooms in on a text box whose type is under 16px.
 - **Safari's Tab key passes over links** unless they have a `tabindex`, so every tile, card, bar
   and button that's really a link carries `tabindex="0"`.
+- **Windows' high-contrast themes drop fills and gradients.** So whatever fills in when the keyboard
+  reaches it also has a see-through outline (`2px solid transparent`), which they colour in. Don't write
+  `outline: none` there.
 - **`.more-grid` needs its `isolation: isolate`.** Without it, the dates on its tiles show
   through an open write-up.
 

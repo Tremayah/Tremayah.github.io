@@ -394,7 +394,7 @@ const TITLE = 'Raphy’s Christmas list';
     }
     .xmas-gate-btn:hover,
     .xmas-gate-btn:focus-visible,
-    .xmas-gate-btn[data-state='working'] { background: var(--highlight); outline: none; }
+    .xmas-gate-btn[data-state='working'] { background: var(--highlight); outline: 2px solid transparent; }
     /* label and dots share one cell, so the button keeps its size while it works */
     .xmas-gate-btn > * { grid-area: 1 / 1; }
     .xmas-gate-btn[data-state='working'] .xmas-gate-label { visibility: hidden; }
@@ -424,7 +424,7 @@ const TITLE = 'Raphy’s Christmas list';
       transition: border-color 0.18s ease;
     }
     .xmas-input::placeholder { color: var(--body-color); opacity: 0.7; }
-    .xmas-input:focus { outline: none; border-color: var(--highlight); }
+    .xmas-input:focus { outline: 2px solid transparent; border-color: var(--highlight); }
     [data-who] .xmas-input { flex: 0 1 16rem; }
     [data-who] .xmas-hint { flex: 1 1 0; }
 
@@ -445,8 +445,7 @@ const TITLE = 'Raphy’s Christmas list';
 
     .xmas-actions { flex: none; display: flex; gap: 0.5rem; }
     .xmas-btn {
-      border: none;
-      box-shadow: inset 0 0 0 1.5px var(--body-color);
+      border: 1.5px solid var(--body-color);
       background: var(--bg);
       color: var(--body-color);
       font-family: var(--nav-font);
@@ -455,15 +454,15 @@ const TITLE = 'Raphy’s Christmas list';
       line-height: 1;
       text-transform: lowercase;
       white-space: nowrap;
-      padding: 0.7em 0.8em;
+      padding: calc(0.7em - 1.5px) calc(0.8em - 1.5px); /* less its border */
       cursor: pointer;
-      transition: background-color 0.2s ease, color 0.2s ease;
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
     }
     .xmas-btn--solid,
     .xmas-btn:hover,
-    .xmas-btn:focus-visible { background: var(--body-color); color: #fff; outline: none; }
+    .xmas-btn:focus-visible { background: var(--body-color); color: #fff; outline: 2px solid transparent; }
     .xmas-btn--solid:hover,
-    .xmas-btn--solid:focus-visible { background: var(--highlight); box-shadow: none; }
+    .xmas-btn--solid:focus-visible { background: var(--highlight); border-color: var(--highlight); }
     .xmas-btn:disabled { opacity: 0.5; cursor: default; }
     .xmas-btn[data-cross] { min-width: 6.6em; } /* "cross off" and "put back" are the same width */
 

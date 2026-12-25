@@ -76,15 +76,26 @@
   /* Sticky home marquee height (shown when not on the homepage). */
   --marquee-h: clamp(2rem, 4.4vw, 3rem);
 }
-@supports (height: 1dvh) { :root { --screen: 100dvh; } }
+@supports (height: 1dvh) {
+  :root {
+    --screen: 100dvh;
+    --stage-h: max(100svh, 46rem); /* (steady: a tablet's toolbar slides away as you scroll, and the tiles mustn't grow with it) */
+  }
+}
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+/* An iPhone would otherwise round off any button with a coloured background, and
+   shade the text boxes, whatever else is asked for. */
+button, .contact-email, .contact-message { -webkit-appearance: none; appearance: none; }
 
 html, body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
+  /* An iPhone held sideways enlarges the wider paragraphs by itself, and leaves the rest. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -109,6 +120,13 @@ html { overflow-x: hidden; }
    float over the page), held open so the grid doesn't shift as it goes. */
 html.view-open { overflow: hidden; }
 html.view-open .landing-page { padding-right: var(--scrollbar, 0px); }
+/* The page behind is inert as well, but Safari still finds words in it: with ⌘F, or for
+   a link to some words. Then it scrolls the write-up away to show something that can't be
+   seen. It doesn't find hidden ones. (The pictures stay, so home comes back as quickly.) */
+@supports (font: -apple-system-body) { /* (only Safari's engine has that font) */
+  html.ready :is(.landing-grid, .more-grid)[inert] { visibility: hidden; }
+  html.ready :is(.landing-grid, .more-grid)[inert] .tile-img { visibility: visible; }
+}
 .stage {
   position: relative;
   height: var(--stage-h);
@@ -273,15 +291,6 @@ html.photos-first.view-open .tile-img { display: none; }
   gap: clamp(0.35rem, 1vw, 0.7rem);
   padding: clamp(0.6rem, 1.4vw, 1.1rem);
   overflow-y: auto;
-}
-.about-head {
-  margin: 0;
-  font-family: var(--nav-font);
-  font-weight: 700;
-  font-size: clamp(0.85rem, 1.5vw, 1.25rem);
-  line-height: 1.1;
-  text-transform: lowercase;
-  color: var(--title-color);
 }
 .about-body {
   flex: 1;
@@ -450,7 +459,6 @@ html.photos-first.view-open .tile-img { display: none; }
   justify-content: flex-end;
   gap: 0.3rem;
   padding: clamp(0.5rem, 6cqi, 1.1rem);
-  box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
@@ -501,7 +509,7 @@ html.photos-first.view-open .tile-img { display: none; }
 }
 .nav-mini:focus-visible {
   background: var(--highlight);
-  outline: none;
+  outline: 2px solid transparent; /* not none, here or below: Windows' high-contrast themes drop the fill, and colour this in */
 }
 .nav-mini-icon {
   width: 58%;
@@ -529,7 +537,8 @@ html.photos-first.view-open .tile-img { display: none; }
 .nav-mini--anim {
   flex-direction: column;
   gap: 0.3em;
-  transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  border: 1.5px solid var(--body-color); /* red on red, so it only shows when the switch is off */
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
 }
 .nav-mini--anim:has(.anim-switch:focus-visible) {
   outline: 2px solid var(--highlight);
@@ -539,41 +548,37 @@ html.photos-first.view-open .tile-img { display: none; }
    the lighter one on the frozen invader. */
 html.reduce-motion .nav-mini--anim {
   background: none;
-  box-shadow: inset 0 0 0 1.5px #5c5c5c;
+  border-color: #5c5c5c;
   color: #5c5c5c;
   opacity: 1;
 }
 html.reduce-motion .nav-mini--anim .anim-invader { color: #b5b5b5; }
-html.reduce-motion .nav-mini--anim .anim-invader i { animation: none; }
+html.reduce-motion .nav-mini--anim .anim-invader svg { animation: none; }
 /* The checkbox itself: visually hidden, still focusable and still the thing
    screen readers and the keyboard operate. */
 .anim-switch { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-/* Two invader frames drawn as box-shadow cells in currentColor (so they follow
-   the tile's white / grey), swapped on a 1.1s step — the legs move, nothing
-   else. Fixed 3px cells rather than a responsive unit, so the pixels stay
-   square and crisp at every box size. */
+/* Two invader frames drawn in currentColor (so they follow the tile's white /
+   grey), swapped on a 1.1s step — the legs move, nothing else. Fixed 3px cells
+   rather than a responsive unit, so the pixels stay square and crisp at every box
+   size. Each frame is one shape: a box per cell leaves cracks between them on a
+   screen set to 125% or 150%, as Windows laptops often are. */
 .anim-invader {
   position: relative;
   flex: none;
   width: 21px;
   height: 15px;
 }
-.anim-invader i {
+.anim-invader svg {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 3px;
-  height: 3px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: currentColor;
+  shape-rendering: crispEdges;
 }
-.anim-invader .f1 {
-  box-shadow: 3px 0, 15px 0, 6px 3px, 9px 3px, 12px 3px, 3px 6px, 6px 6px, 9px 6px, 12px 6px, 15px 6px, 0 9px, 6px 9px, 9px 9px, 12px 9px, 18px 9px, 6px 12px, 12px 12px;
-  animation: invader-frame-a 1.1s steps(1) infinite;
-}
-.anim-invader .f2 {
-  box-shadow: 3px 0, 15px 0, 6px 3px, 9px 3px, 12px 3px, 3px 6px, 6px 6px, 9px 6px, 12px 6px, 15px 6px, 0 9px, 6px 9px, 9px 9px, 12px 9px, 18px 9px, 3px 12px, 15px 12px;
-  opacity: 0;
-  animation: invader-frame-b 1.1s steps(1) infinite;
-}
+.anim-invader .f1 { animation: invader-frame-a 1.1s steps(1) infinite; }
+.anim-invader .f2 { opacity: 0; animation: invader-frame-b 1.1s steps(1) infinite; }
 @keyframes invader-frame-a { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 @keyframes invader-frame-b { 0%, 49% { opacity: 0; } 50%, 100% { opacity: 1; } }
 .anim-label {
@@ -669,11 +674,12 @@ html.reduce-motion .nav-mini--anim .anim-invader i { animation: none; }
 }
 
 /* Reduced motion: neutralise transitions + keyframes site-wide (the pixel
-   fizzle is short-circuited in JS). */
+   fizzle is short-circuited in JS). Transitions go altogether: if they're only
+   made very short, Safari shows a page one layer at a time, a frame apart. */
 html.reduce-motion *,
 html.reduce-motion *::before,
 html.reduce-motion *::after {
-  transition-duration: 0.001ms !important;
+  transition: none !important;
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
   scroll-behavior: auto !important;
@@ -835,7 +841,7 @@ html.reduce-motion *::after {
 .contact-email::placeholder,
 .contact-message::placeholder { color: var(--body-color); opacity: 0.6; }
 .contact-email:focus,
-.contact-message:focus { outline: none; border-color: var(--highlight); }
+.contact-message:focus { outline: 2px solid transparent; border-color: var(--highlight); }
 
 /* Send button — inside the message box, bottom-RIGHT, in the caption band. IS
    the status display (data-state, set by site.ts): red 'send' → blue working
@@ -865,7 +871,7 @@ html.reduce-motion *::after {
 }
 .contact-submit:is(:focus-visible, [data-state='working'], [data-state='result']) {
   background: var(--highlight);
-  outline: none;
+  outline: 2px solid transparent;
 }
 /* Working: hide the label, show three dots fading in sequence. */
 .contact-submit-dots { display: none; align-items: center; gap: 0.32em; }
@@ -930,6 +936,18 @@ html.reduce-motion *::after {
   scroll-padding-top: calc(var(--marquee-h) + var(--grid-pad)); /* a link to a heading stops below the bar, not under it */
   background: var(--bg);
 }
+/* Safari keeps two big pictures of the background of something that scrolls, one as
+   large as all that's in it. A box of plain colour that stays put needs none. */
+@supports (font: -apple-system-body) { /* (only Safari's engine has that font) */
+  .writeup { background: none; }
+  .writeup::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    height: var(--screen);
+    background: var(--bg);
+  }
+}
 .writeup:has(.essay-back, .clip-themes) { scroll-padding-top: calc(var(--marquee-h) + var(--grid-pad) + 3rem); } /* ...and what sticks below that */
 /* It takes the keyboard when it opens (site.ts), which isn't worth a ring round
    the whole screen. */
@@ -938,7 +956,11 @@ html.reduce-motion *::after {
   position: relative; /* the texture fills it, and scrolls with it */
   min-height: 100%;
 }
-.writeup-inner { padding: var(--grid-pad); }
+.writeup-inner {
+  position: relative; /* over the texture... */
+  z-index: 0; /* ...and all of it, a carousel's buttons too, under the bar */
+  padding: var(--grid-pad);
+}
 
 /* Project hero: the cover image floated into the top-left, copy wrapping around
    it. It's the size of the top-left grid cell, so it lands where a tile would
@@ -973,14 +995,13 @@ html.reduce-motion *::after {
   border-bottom: 1.5px solid var(--body-color);
   cursor: pointer;
 }
-/* Twelve copies of the name, sliding along by one of them and starting over:
-   enough to fill a screen 5,000px wide. */
+/* Twelve copies of the name, enough to fill a screen 5,000px wide. Each slides along
+   by its own width and starts over, so they pass for one long strip on the move. (As
+   one strip, they'd be a layer so wide that Safari works it out again every frame.) */
 .writeup-bar-track {
   display: flex;
   flex: none;
   white-space: nowrap;
-  animation: marquee-scroll calc(130s / 7) linear infinite;
-  will-change: transform;
 }
 .writeup-bar:focus-visible {
   outline: 2px solid var(--highlight);
@@ -995,8 +1016,10 @@ html.reduce-motion *::after {
   text-transform: uppercase;
   color: var(--title-color);
   padding: 0 0.55em;
+  animation: marquee-scroll calc(130s / 7) linear infinite;
 }
-@keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(calc(-100% / 12)); } }
+.writeup-bar-item[data-name]::before { content: attr(data-name); } /* all but the first (see HomeBar.astro) */
+@keyframes marquee-scroll { to { transform: translateX(-100%); } }
 
 /* ── Project title: sits beside the hero at the top of an opened project ── */
 .writeup-title {
@@ -1109,6 +1132,7 @@ html.reduce-motion *::after {
 .essay-grid > li { display: flex; }
 .essay-tile {
   container-type: inline-size;
+  position: relative;
   flex: 1;
   min-width: 0;
   aspect-ratio: 4 / 3;
@@ -1117,7 +1141,6 @@ html.reduce-motion *::after {
   justify-content: space-between;
   gap: 1rem;
   padding: clamp(0.75rem, 6cqi, 1.25rem);
-  box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
@@ -1167,16 +1190,26 @@ html.reduce-motion *::after {
   text-transform: lowercase;
   padding: 0.45em 0.8em;
   background: var(--bg);
-  box-shadow: inset 0 0 0 1.5px var(--body-color);
   color: var(--body-color);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
-/* The outlined cards and buttons fill solid red under the pointer (see "Under
-   the pointer" at the end), or with the keyboard on them. */
+/* The outlined cards and buttons: a red rule laid over each box. It's a border, not
+   a box-shadow, because browsers round a border to whole dots. On any screen less
+   sharp than a Retina one, a shadow this fine is thicker on some sides than others. */
+:is(.nav-essays, .essay-tile, .essay-back, .clip-theme, .pin-pause)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--body-color);
+  pointer-events: none;
+}
+.clip-theme:not(:last-child)::after { border-right: 0; } /* the next one's left side does for both */
+/* They fill solid red under the pointer (see "Under the pointer" at the end), or
+   with the keyboard on them. */
 :is(.nav-essays, .essay-tile, .essay-back, .pin-pause):focus-visible {
   background: var(--body-color);
   color: #fff;
-  outline: none;
+  outline: 2px solid transparent;
 }
 .writeup--essay .writeup-inner { padding-top: calc(var(--grid-pad) * 0.75); }
 .writeup--essay .writeup-title,
@@ -1224,7 +1257,7 @@ html.reduce-motion *::after {
 }
 .project-body a.cv-download:focus-visible {
   background: var(--highlight);
-  outline: none;
+  outline: 2px solid transparent;
 }
 .cv-download-icon {
   width: 1.15em;
@@ -1512,10 +1545,8 @@ html.reduce-motion *::after {
   padding: 0 0.75em;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: inset 1.5px 0 0 var(--title-color), inset 0 1.5px 0 var(--title-color), inset 0 -1.5px 0 var(--title-color);
   transition: color 0.2s ease;
 }
-.clip-theme:last-child { box-shadow: inset 1.5px 0 0 var(--title-color), inset -1.5px 0 0 var(--title-color), inset 0 1.5px 0 var(--title-color), inset 0 -1.5px 0 var(--title-color); }
 .clip-theme input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
 .clip-theme.on { background: var(--title-color); color: #fff; }
 .clip-theme:has(input:focus-visible) { outline: 2px solid var(--highlight); outline-offset: -5px; }
@@ -1524,13 +1555,18 @@ html.reduce-motion *::after {
   flex: none;
   width: 0.95em;
   height: 0.95em;
-  box-shadow: 0 0 0 1.5px currentColor;
+  outline: 1.5px solid currentColor;
 }
 .clip-sw[data-sw='viscera'] { background: linear-gradient(90deg, #e9e8e1 0 34%, #ff3d7f 0 67%, #c8f31d 0); }
 .clip-sw[data-sw='haze']    { background: linear-gradient(90deg, #eef0f6 0 34%, #f8c8de 0 67%, #4f5fc0 0); }
 .clip-sw[data-sw='night']   { background: linear-gradient(90deg, #0a0c17 0 34%, #a9b8ff 0 67%, #d7b8ff 0); }
 .clip-sw[data-sw='black']   { background: linear-gradient(90deg, #000 0 50%, #e8e6e1 0); }
 .clip-sw[data-sw='onebit']  { background: repeating-conic-gradient(#000 0 25%, #fff 0 50%) 0 0 / 50% 50%; }
+/* Windows' high-contrast themes use a few colours of their own in place of a page's. */
+@media (forced-colors: active) {
+  .clip-theme.on { text-decoration: underline; }
+  .clip-sw { forced-color-adjust: none; }
+}
 
 .pin {
   display: grid;
@@ -1563,7 +1599,7 @@ html.reduce-motion *::after {
   aspect-ratio: 1120 / 760;
   overflow: hidden;
   background: var(--frame-bg, #eef0f6);
-  box-shadow: 0 0 0 1.5px var(--title-color);
+  outline: 1.5px solid var(--title-color);
 }
 /* Before a clip or its poster arrives, the frame shows the theme's ground. */
 .clips[data-theme='viscera'] { --frame-bg: #e9e8e1; }
@@ -1596,16 +1632,16 @@ html.reduce-motion *::after {
   text-align: left;
 }
 .pin-count { display: flex; gap: 6px; }
-.pin-count i { width: 12px; height: 12px; box-shadow: inset 0 0 0 1.5px var(--title-color); }
+.pin-count i { width: 12px; height: 12px; border: 1.5px solid var(--title-color); }
 .pin-count i.on { background: var(--title-color); }
 .pin-cap { flex: 1; min-width: 0; }
 .pin-pause {
+  position: relative;
   font: inherit;
   text-transform: lowercase;
   padding: 0.45em 0.8em;
   border: none;
   background: none;
-  box-shadow: inset 0 0 0 1.5px var(--title-color);
   color: var(--title-color);
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
@@ -1702,6 +1738,7 @@ html.reduce-motion .pin-pause { display: none; }
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain; /* a swipe past the first picture mustn't mean Back, and leave the page */
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   /* Height is set per-slide by site.ts so each image shows uncropped at its own
@@ -1710,7 +1747,6 @@ html.reduce-motion .pin-pause { display: none; }
   transition: height 0.3s ease;
 }
 .carousel-track::-webkit-scrollbar { display: none; }
-html.reduce-motion .carousel-track { transition: none; }
 .carousel-slide {
   flex: 0 0 100%;
   scroll-snap-align: center;
@@ -1741,7 +1777,7 @@ html.reduce-motion .carousel-track { transition: none; }
   justify-content: center;
   transition: background 0.15s ease;
 }
-.carousel-btn:focus-visible { background: var(--accent); outline: none; }
+.carousel-btn:focus-visible { background: var(--accent); outline: 2px solid transparent; }
 .carousel-prev { left: 0.4rem; }
 .carousel-next { right: 0.4rem; }
 .carousel-counter {
@@ -1911,6 +1947,9 @@ html.reduce-motion .carousel-track { transition: none; }
   contain: strict;
   pointer-events: none;
 }
+/* In a write-up it's the first of several things laid over each other, not something
+   under the page: Safari would keep two more page-sized pictures for that, both blank. */
+.writeup-page > .tex { z-index: 0; }
 .tex canvas {
   position: absolute;
   top: 0;
@@ -1922,7 +1961,6 @@ html.reduce-motion .carousel-track { transition: none; }
 html.bg-texture .nav-desc { background: none; }
 html.bg-texture .nav-desc.is-pinned { background: var(--bg); }
 .nav-desc:not(.is-pinned) > .tex { display: none; }
-.essay-back > .tex { inset: 1.5px; } /* inside its red rule */
 .essay-back:focus-visible > .tex { visibility: hidden; }
 
 /* Safari 15, the newest that an old iPad or iPhone can have, doesn't know the units
@@ -1947,7 +1985,7 @@ html.bg-texture .nav-desc.is-pinned { background: var(--bg); }
   .tex, .fizzle, .essay-back-wrap, .cv-download, .carousel-btn, .carousel-counter,
   .clip-themes, .pin-window, .pin-clip,
   html.view-open :is(.landing-grid, .more-grid) { display: none !important; }
-  .landing-page, .writeup { background: none; }
+  .landing-page, .writeup, .writeup::before { background: none; }
   .landing-page { min-height: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   html:not(.view-open) .landing-page:has(> .stage) { zoom: 0.5; } /* the grid needs a screen's worth of room */
   .contact-name { font-size: 11cqi; }
@@ -1955,7 +1993,7 @@ html.bg-texture .nav-desc.is-pinned { background: var(--bg); }
   html.view-open .stage, .writeup { position: static; height: auto; overflow: visible; }
   /* The home bar becomes a letterhead: the name once, standing still. */
   .writeup-bar { position: static; background: none; }
-  .writeup-bar-track { animation: none; }
+  .writeup-bar-item { animation: none; }
   .writeup-bar-item + .writeup-bar-item { display: none; }
   /* Every slide of a carousel, two to a row. */
   .carousel-track { flex-wrap: wrap; height: auto !important; overflow: visible; }

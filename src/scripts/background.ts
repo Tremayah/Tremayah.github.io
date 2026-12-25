@@ -3,11 +3,16 @@
    of the flat off-white. Chosen in /lab2 as "C07 dithered 4px · greys ·
    4 levels · 16 steps/s · speed 0.20× · strength 100% · size 1.00× · no grain".
 
-   A WebGL fragment shader draws the clouds, one texel per 4px block. The result
-   is copied to a <canvas> lying behind the page, under everything on it, and
-   blown up with `image-rendering: pixelated`. A step only changes that one small
-   picture: nothing on the page is restyled or repainted, which is what keeps 16
-   steps a second cheap.
+   A WebGL fragment shader draws the clouds, one texel per 4px block, on a small
+   <canvas> lying behind the page, under everything on it, and blown up with
+   `image-rendering: pixelated`. A step only changes that one small picture:
+   nothing on the page is restyled or repainted, which is what keeps 16 steps a
+   second cheap.
+
+   There are two such canvases, as two pages can be on screen at once, one giving
+   way to the other: a page that opens takes the one that's out of sight. (Drawing
+   once and giving each page a copy won't do. Safari paints a copy in along with
+   everything around it, so each step would repaint the whole page.)
 
    The texture belongs to the page, not the screen: the canvas sits in the page
    (the document, or an open write-up, which scrolls inside itself) and scrolls
@@ -17,16 +22,18 @@
    page's texture, kept lined up with what's around it.
 
    With animations off (the toggle, or prefers-reduced-motion) the texture holds
-   still. Without WebGL, or a canvas to copy it to (some privacy extensions block
-   them), the site simply keeps its flat background.
+   still. Without WebGL, or canvases that can be copied (some privacy extensions
+   block them), the site simply keeps its flat background.
    ========================================================================== */
 
 const PX = 4; // block size, CSS px
 const FPS = 16; // steps per second while animating
+const REPATCH = 8; // ...of which this many to each fresh copy for the patches
 const SPEED = 0.2; // drift speed (1 = the lab's default)
 const UNIT = 640; // CSS px per noise unit — the cloud size picked in the lab
 const MARGIN = 0.75; // screens of texture drawn beyond each edge of the view
 const SLACK = 0.25; // redraw once the view is this close (in screens) to the drawn edge
+const SPARE = 32; // blocks of texture a patch has above and below the ones it shows
 
 // The boxes that float over what's on their page (see .tex in global.css).
 const FLOATING = '.writeup-bar, .essay-back, .clip-themes, .nav-desc';
@@ -63,20 +70,44 @@ const FRAGMENT = `
   }`;
 
 /* ── Drawing the clouds ───────────────────────────────────────────────────── */
-const clouds = document.createElement('canvas'); // never on the page: copied from
-const options: WebGLContextAttributes = { antialias: false, depth: false, powerPreference: 'low-power' };
-let gl = clouds.getContext('webgl', { ...options, failIfMajorPerformanceCaveat: true });
+type Uniforms = Record<'uRes' | 'uRowOff' | 'uT', WebGLUniformLocation | null>;
+type Sky = {
+  canvas: HTMLCanvasElement;
+  gl: WebGLRenderingContext;
+  at: Uniforms | null; // null: can't be drawn (it isn't ready yet, or the context is lost)
+  page: Page | null; // whose background it is
+};
+const skies: Sky[] = [];
+
+const options: WebGLContextAttributes = {
+  antialias: false,
+  depth: false,
+  powerPreference: 'low-power',
+  preserveDrawingBuffer: true, // it's copied from between steps, too
+};
 // No graphics chip to draw with: it still can be, on the processor, but not 16
 // times a second. The texture shows, holding still.
-const slow = !gl;
-gl ??= clouds.getContext('webgl', options);
+let slow = false;
 
-type Uniforms = Record<'uRes' | 'uRowOff' | 'uT', WebGLUniformLocation | null>;
-let uniforms: Uniforms | null = null; // null: not ready to draw (yet, or the context is lost)
+async function makeSky(): Promise<Sky | null> {
+  const canvas = document.createElement('canvas');
+  let gl = canvas.getContext('webgl', { ...options, failIfMajorPerformanceCaveat: true });
+  const byHand = !gl;
+  gl ??= canvas.getContext('webgl', options);
+  if (!gl) return null;
+  slow ||= byHand;
+  const sky: Sky = { canvas, gl, at: null, page: null };
+  await build(sky);
+  if (!sky.at) return null;
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); sky.at = null; });
+  canvas.addEventListener('webglcontextrestored', async () => { await build(sky); drawAll(); });
+  return sky;
+}
 
 /* Compiling can take a while on some machines, so where the browser will do it
    in the background, let it, and look in every so often. */
-async function build(gl: WebGLRenderingContext): Promise<void> {
+async function build(sky: Sky): Promise<void> {
+  const { gl } = sky;
   const program = gl.createProgram()!;
   for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
     const shader = gl.createShader(type)!;
@@ -96,17 +127,16 @@ async function build(gl: WebGLRenderingContext): Promise<void> {
   const corner = gl.getAttribLocation(program, 'a');
   gl.enableVertexAttribArray(corner);
   gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-  uniforms = {
+  sky.at = {
     uRes: gl.getUniformLocation(program, 'uRes'),
     uRowOff: gl.getUniformLocation(program, 'uRowOff'),
     uT: gl.getUniformLocation(program, 'uT'),
   };
 }
 
-function drawClouds(gl: WebGLRenderingContext, at: Uniforms, cols: number, rows: number, firstRow: number): void {
-  if (clouds.width !== cols || clouds.height !== rows) { clouds.width = cols; clouds.height = rows; }
-  gl.viewport(0, 0, cols, rows);
-  gl.uniform2f(at.uRes, cols, rows);
+function drawClouds({ canvas, gl }: Sky, at: Uniforms, firstRow: number): void {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniform2f(at.uRes, canvas.width, canvas.height);
   gl.uniform1f(at.uRowOff, firstRow);
   gl.uniform1f(at.uT, (held ?? now()) + 40);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -118,32 +148,40 @@ const now = (): number => ((Date.now() / 1000) * SPEED) % 10000;
 let held: number | null = null;
 
 /* ── Putting them behind each page ────────────────────────────────────────── */
-type Layer = { box: HTMLElement; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
-type Page = Layer & {
-  scroller: Element;
-  first: number; // the page row (in blocks) its canvas starts at
-  patches: Layer[];
+type Page = {
+  box: HTMLElement; // (holds its canvas)
+  scroller: HTMLElement;
+  cols: number; // the stretch of the page that's drawn, in blocks
+  rows: number;
+  first: number;
+  patches: Patch[];
+};
+type Patch = {
+  box: HTMLElement;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  col: number; // where on the page its top left corner is, in blocks
+  row: number;
 };
 
-function layer(host: Element): Layer {
+function boxIn(host: Element): HTMLElement {
   const box = document.createElement('div');
-  const canvas = document.createElement('canvas');
   box.className = 'tex';
-  box.append(canvas);
   host.prepend(box);
-  return { box, canvas, ctx: canvas.getContext('2d')! };
+  return box;
 }
-function size({ canvas }: Layer, cols: number, rows: number): void {
+function patchOn(host: Element): Patch {
+  const canvas = document.createElement('canvas');
+  const box = boxIn(host);
+  box.append(canvas);
+  return { box, canvas, ctx: canvas.getContext('2d')!, col: 0, row: 0 };
+}
+function size(canvas: HTMLCanvasElement, cols: number, rows: number): void {
   if (canvas.width === cols && canvas.height === rows) return;
   canvas.width = cols;
   canvas.height = rows;
   canvas.style.width = `${cols * PX}px`;
   canvas.style.height = `${rows * PX}px`;
-}
-/* Fills a layer from `source`, starting at that block of it, over whatever it held. */
-function fill({ ctx }: Layer, source: HTMLCanvasElement, col: number, row: number): void {
-  ctx.globalCompositeOperation = 'copy';
-  ctx.drawImage(source, -col, -row);
 }
 
 const writeups = [...document.querySelectorAll<HTMLElement>('.writeup')];
@@ -153,70 +191,117 @@ function pageOf(writeup: HTMLElement | null): Page {
   let page = known.get(host);
   if (!page) {
     const floating = [...host.querySelectorAll(FLOATING)].filter((el) => el.closest('.writeup') === writeup);
-    page = { ...layer(host), scroller: writeup ?? document.scrollingElement!, first: 0, patches: floating.map(layer) };
+    page = { box: boxIn(host), scroller: writeup ?? document.documentElement, cols: 0, rows: 0, first: 0, patches: floating.map(patchOn) };
     known.set(host, page);
   }
   return page;
 }
-/* What's on show: any open write-up, or else the page they all lie over. */
+
+/* What's on show: the open write-up (for a moment there can be two), or the page they
+   all lie over. That's still on show when one has only been laid out ready for a click. */
+const root = document.documentElement;
 function showing(): Page[] {
-  const open = writeups.filter((w) => !w.hidden);
-  return open.length ? open.map(pageOf) : [pageOf(null)];
+  const pages = writeups.filter((w) => !w.hidden).map(pageOf);
+  return root.classList.contains('view-open') ? pages : [...pages, pageOf(null)];
+}
+
+/* A page's canvas: the one it has already, or else one from a page out of sight.
+   (Home can still be seen while a write-up spreads over it, so it's asked last.) */
+function skyOf(page: Page): Sky {
+  const seen = showing();
+  const claim = (sky: Sky): number => {
+    if (sky.page === page) return 0;
+    if (!sky.page) return 1;
+    return seen.includes(sky.page) ? 4 : sky.page === pageOf(null) ? 3 : 2;
+  };
+  const sky = skies.reduce((a, b) => (claim(b) < claim(a) ? b : a));
+  sky.page = page;
+  return sky;
 }
 
 const columns = (page: Page): number => Math.ceil(page.box.clientWidth / PX);
 
-function draw(page: Page): void {
+function draw(page: Page, afresh: boolean): void {
+  const sky = skyOf(page);
   const cols = columns(page);
-  if (!uniforms || !cols) return; // what's on screen holds still
+  if (!sky.at || sky.gl.isContextLost() || !cols || document.hidden) return; // what's on screen holds still
   const screen = window.innerHeight;
+  page.cols = cols;
+  page.rows = Math.ceil((screen * (1 + 2 * MARGIN)) / PX);
   page.first = Math.max(0, Math.floor((page.scroller.scrollTop - screen * MARGIN) / PX));
-  size(page, cols, Math.ceil((screen * (1 + 2 * MARGIN)) / PX));
-  drawClouds(gl!, uniforms, cols, page.canvas.height, page.first);
-  fill(page, clouds, 0, 0);
-  page.canvas.style.transform = `translateY(${page.first * PX}px)`;
-  patch(page);
+  size(sky.canvas, page.cols, page.rows);
+  drawClouds(sky, sky.at, page.first);
+  sky.canvas.style.transform = `translateY(${page.first * PX}px)`;
+  if (page.box.firstChild !== sky.canvas) page.box.replaceChildren(sky.canvas);
+  patch(page, afresh);
 }
 
-/* Each floating box shows the bit of its page's texture that it's covering. */
-function patch(page: Page): void {
+const drawAll = (afresh = true): void => showing().forEach((page) => draw(page, afresh));
+
+/* Phones take the graphics away from a tab in the background. So that nothing's
+   missing on the way back, it's left with a plain copy of what was on show. */
+function leaveCopy(page: Page): void {
+  const { canvas } = skyOf(page);
+  if (page.box.firstChild !== canvas) return; // it has one, or there's nothing to copy
+  const copy = canvas.cloneNode() as HTMLCanvasElement;
+  copy.getContext('2d')?.drawImage(canvas, 0, 0);
+  page.box.replaceChildren(copy);
+}
+
+/* Each floating box shows the bit of its page's texture that it's covering. Copying
+   that takes more work than drawing the lot, so it's done as seldom as possible. A
+   patch has some to spare, so that as the page scrolls it can just slide along. And
+   as only a few blocks in thousands change at each step, very slightly, a fresh copy
+   twice a second is enough. */
+function patch(page: Page, afresh: boolean): void {
+  const { canvas, at } = skyOf(page);
+  if (!at) return;
   const origin = page.box.getBoundingClientRect();
   for (const p of page.patches) {
     const box = p.box.getBoundingClientRect();
     if (!box.width) continue; // not showing one just now
     const x = box.left - origin.left, y = box.top - origin.top;
     const col = Math.floor(x / PX), row = Math.floor(y / PX);
-    size(p, Math.ceil(box.width / PX) + 1, Math.ceil(box.height / PX) + 1);
-    fill(p, page.canvas, col, row - page.first);
-    p.canvas.style.transform = `translate(${col * PX - x}px, ${row * PX - y}px)`;
+    const cols = Math.ceil(box.width / PX) + 1, rows = Math.ceil(box.height / PX) + 1;
+    const covered = col === p.col && cols === p.canvas.width && row >= p.row && row + rows <= p.row + p.canvas.height;
+    if (afresh || !covered) {
+      p.col = col;
+      p.row = row - SPARE;
+      size(p.canvas, cols, rows + 2 * SPARE);
+      p.ctx.globalCompositeOperation = 'copy'; // over whatever it held
+      p.ctx.drawImage(canvas, -p.col, page.first - p.row);
+    }
+    p.canvas.style.transform = `translate(${p.col * PX - x}px, ${p.row * PX - y}px)`;
   }
 }
 
-/* After a scroll or a resize: redraw only if something on screen is about to
-   leave the drawn stretch, or the page has changed width. (A phone's toolbar
-   sliding away resizes the page again and again as you scroll; that alone needs
-   no new texture.) */
-function follow(page: Page): void {
+/* Whether a scroll or a resize calls for a new texture: only if something on
+   screen is about to leave the drawn stretch, or the page has changed width. (A
+   phone's toolbar sliding away resizes the page again and again as you scroll;
+   that alone needs nothing.) */
+function outgrown(page: Page): boolean {
   const screen = window.innerHeight, slack = screen * SLACK;
-  const top = page.scroller.scrollTop, start = page.first * PX, end = start + page.canvas.height * PX;
-  const nearEdge = (start > 0 && top - slack < start) || top + screen + slack > end;
-  if (nearEdge || page.canvas.width !== columns(page)) draw(page);
-  else patch(page);
+  const top = page.scroller.scrollTop, start = page.first * PX, end = start + page.rows * PX;
+  return page.cols !== columns(page) || (start > 0 && top - slack < start) || top + screen + slack > end;
 }
 
 /* ── Keeping it going ─────────────────────────────────────────────────────── */
 async function start(): Promise<void> {
-  if (!gl || !document.createElement('canvas').getContext('2d')) return;
-  await build(gl);
-  if (!uniforms) return;
-  const root = document.documentElement;
-  const drawAll = (): void => showing().forEach(draw);
-  const followAll = (): void => showing().forEach(follow);
+  if (!document.createElement('canvas').getContext('2d')) return;
+  const sky = await makeSky();
+  if (!sky) return;
+  skies.push(sky);
+  const follow = (): void => {
+    const pages = showing();
+    if (pages.some(outgrown)) drawAll();
+    else pages.forEach((page) => patch(page, false));
+  };
 
   // 16 steps a second, unless animations are off. It also sits out page changes
   // (half a second is nothing at this speed), which leaves them the machine.
   let timer = 0;
-  const step = (): void => { if (!document.hidden && !root.classList.contains('fizzing')) drawAll(); };
+  let steps = 0;
+  const step = (): void => { if (!root.classList.contains('fizzing')) drawAll(++steps % REPATCH === 0); };
   const run = (): void => {
     const on = !slow && !root.classList.contains('reduce-motion');
     if (on === !!timer) return;
@@ -226,20 +311,28 @@ async function start(): Promise<void> {
   };
 
   held = now();
-  run();
   drawAll();
+  run();
   root.classList.add('bg-texture');
 
   new MutationObserver(run).observe(root, { attributes: true, attributeFilter: ['class'] });
-  document.addEventListener('scroll', followAll, { capture: true, passive: true });
-  window.addEventListener('resize', followAll);
+  // Last in the frame, after anything else that answers a scroll or a resize (the
+  // description panel pins itself), so the patches line up with where it's all ended up.
+  const soon = (): void => { requestAnimationFrame(follow); };
+  document.addEventListener('scroll', soon, { capture: true, passive: true });
+  window.addEventListener('resize', soon);
   // A page change shows and hides write-ups; this runs before they're painted.
-  const shown = new MutationObserver(drawAll);
+  const shown = new MutationObserver(() => drawAll());
   writeups.forEach((w) => shown.observe(w, { attributes: true, attributeFilter: ['hidden'] }));
 
-  // The graphics context can be taken away (phones do it to background tabs).
-  // The last texture stays put until it's back and everything's set up again.
-  clouds.addEventListener('webglcontextlost', (e) => { e.preventDefault(); uniforms = null; });
-  clouds.addEventListener('webglcontextrestored', () => { build(gl!).then(drawAll); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) showing().forEach(leaveCopy);
+    else drawAll();
+  });
+
+  // The second canvas can wait till the first page is up. (A page opened before it's
+  // ready takes home's, so home goes plain for the moment it takes to be covered.)
+  const other = await makeSky();
+  if (other) skies.push(other);
 }
 start();

@@ -1,17 +1,31 @@
 ---
-/*  The typefaces, for a page's <head>. The kit is fetched straight away but
-    doesn't hold the page up: it's marked as a print stylesheet, which browsers
-    never wait for, and switched on once it's in. (Left as an ordinary one, a slow
-    or stuck reply from Adobe would leave the whole site blank.) If it can't be
-    had at all, it goes, so site.ts knows not to wait for it. With no script to
-    switch it on, it loads the ordinary way. */
+/*  The typefaces, for a page's <head>. Adobe's stylesheet is fetched and put in by
+    script, so that:
+    - it never holds the page up. As an ordinary <link>, a slow or stuck reply from
+      Adobe would leave the whole site blank.
+    - it doesn't wait for the file it asks for in turn, which only counts visits. Ad
+      blockers often stop that one, and a <link> then says the lot has failed. It's
+      still asked for, but on its own.
+    - if it doesn't come, it's asked for again 1, 2, 4… seconds later, for a couple of
+      minutes. The page is never reloaded, so the whole visit would be in the wrong type.
+    `window.kit` settles once it's in, or has failed the first time: site.ts waits for that.
+    With no script, it loads the ordinary way. */
 import { KIT } from '../type';
 import { fontFiles } from '../fontFiles';
-const files = await fontFiles();
+const files = await fontFiles(Astro.url.pathname);
 ---
 
-<link rel="preload" href={KIT} as="style" />
-{files.map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
-<link rel="preconnect" href="https://p.typekit.net" />
-<link rel="stylesheet" href={KIT} media="print" onload="this.onload=null;this.media='all'" onerror="this.remove()" data-kit />
+<script is:inline define:vars={{ KIT }}>
+  window.kit = (function get(again) {
+    return fetch(KIT).then((r) => (r.ok ? r.text() : Promise.reject())).then((css) => {
+      const style = document.createElement('style');
+      style.textContent = css.replace(/@import url\("(.+?)"\);/, (all, counter) => {
+        fetch(counter, { mode: 'no-cors' }).catch(() => {});
+        return '';
+      });
+      document.head.append(style);
+    }).catch(() => { if (again < 99) setTimeout(get, again * 1000, again * 2); });
+  })(1);
+</script>
+{files.map(({ href, family, weight, style }) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin data-family={family} data-weight={weight} data-style={style} />)}
 <noscript><link rel="stylesheet" href={KIT} /></noscript>

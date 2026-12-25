@@ -40,7 +40,9 @@ deliberate creative decision, not a default.
   oversight.
 - Thin (1.5px) borders in red (`--body-color`) where borders appear at all —
   solid for active dividers (writeup bar, contact form), dashed for
-  placeholders.
+  placeholders. Draw them as `border` or `outline`, never `box-shadow`: on an
+  ordinary (non-Retina) screen a line this thin only comes out the same on all
+  four sides that way.
 - Shadows are essentially unused — the one exception is the lightbox image
   (`0 8px 48px rgba(0,0,0,0.5)`).
 
@@ -290,7 +292,7 @@ Letter-spacing: `-0.04em` (contact name), `-0.03em` (titles/marquee),
 - Keyframes: marquee scroll (one name every 18.6s, linear), send-button dots
   (`1.05s infinite ease-in-out`, staggered), lightbox in/out (`0.18s` /
   `0.15s ease`).
-- `html.reduce-motion` collapses everything to `0.001ms`/1 iteration.
+- `html.reduce-motion` turns transitions off and collapses keyframes to `0.001ms`/1 iteration.
   `compact()` (≤680px) also disables the page-change fizzle and hero float-wrap.
 
 ### Imagery rules

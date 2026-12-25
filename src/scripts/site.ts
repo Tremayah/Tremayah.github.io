@@ -11,7 +11,7 @@
        below the fold too), the animations toggle, the contact form's AJAX
        submit, carousels, the lightbox and the pinned window of app clips
    ========================================================================== */
-import { FACES } from '../type';
+import { ITALIC, facesAt } from '../type';
 
 const root = document.documentElement;
 const all = <T extends HTMLElement>(sel: string, from: ParentNode = document): T[] =>
@@ -173,6 +173,74 @@ async function wash(host: HTMLElement, size: Size, swap: () => void): Promise<vo
   await clear(s);
 }
 
+/* ── Keeping your place ───────────────────────────────────────────────────
+   Turn a phone on its side and everything is laid out afresh, which can leave
+   what was being read well off the screen. Browsers see to that for the page
+   itself, but not for a box that scrolls inside it (a write-up), nor properly for
+   a page with one over it (home, which Safari also scrolls about by itself, on
+   its way to some words in the write-up). So for both, note how far down it is
+   and what's across the middle of the screen, and go back to that. (Leaving out what's
+   only there at some widths: home's bio, and the photo that's two halves or one whole.) */
+type Place = {
+  y?: number; // how far down (nothing: only the browser knows)
+  box: HTMLElement; // what holds it all,
+  width: number; // and how wide that was
+  el: HTMLElement | null; // what was across the middle (nothing: it was at the top),
+  part: number; // and how much of it was above that, 0 to 1
+};
+let behind: Place; // home's, while a write-up covers it
+
+function placeNow(box: HTMLElement, y: number, things: HTMLElement[]): Place {
+  const place: Place = { y, box, width: box.clientWidth, el: null, part: 0 };
+  const middle = root.clientHeight / 2;
+  let nearest = Infinity;
+  if (y > 0) things.forEach((el) => {
+    const { top, bottom, height } = el.getBoundingClientRect();
+    const off = Math.max(top - middle, middle - bottom, height / 1e5); // of two that are across it, the smaller
+    if (!height || off >= nearest) return;
+    nearest = off;
+    place.el = el;
+    place.part = Math.min(Math.max((middle - top) / height, 0), 1);
+  });
+  return place;
+}
+/* How far down that place is now. */
+function backTo({ y, box, width, el, part }: Place, now: number): number {
+  if (box.clientWidth === width || !y) return y ?? now; // (the top is still the top)
+  const at = el?.getBoundingClientRect();
+  return at?.height ? now + at.top + at.height * part - root.clientHeight / 2 : now;
+}
+
+function initPlace(page: HTMLElement): void {
+  let place: Place | null = null;
+  let width = 0; // (0: it's shut)
+  let until = 0; // when to stop holding it there (carousels take a moment to change height)
+  let put = NaN; // how far down this last put it
+  let noting = 0;
+  let holding = 0;
+  page.addEventListener('scroll', () => {
+    if (Math.abs(page.scrollTop - put) < 1) return; // that was this, not the reader
+    put = NaN;
+    until = 0;
+    clearTimeout(noting);
+    noting = window.setTimeout(() => { place = placeNow(page, page.scrollTop, all('h2, p, li, img:not([class*="proj-split"]), .proj-text', page)); }, 150);
+  }, { passive: true });
+  const hold = (): void => {
+    cancelAnimationFrame(holding);
+    if (!place || performance.now() > until) return;
+    page.scrollTop = backTo(place, page.scrollTop);
+    put = page.scrollTop;
+    holding = requestAnimationFrame(hold);
+  };
+  new ResizeObserver(() => {
+    if (page.clientWidth === width) return;
+    const opening = !width;
+    width = page.clientWidth;
+    if (!width) { place = null; put = NaN; }
+    else if (place && !opening) { clearTimeout(noting); until = performance.now() + 500; hold(); }
+  }).observe(page);
+}
+
 /* ── Which page is showing ────────────────────────────────────────────────
    The browser's history is the record of where the visitor is, and the page on
    screen follows it. Every write-up opened adds an entry with its own address,
@@ -183,7 +251,13 @@ async function wash(host: HTMLElement, size: Size, swap: () => void): Promise<vo
    The site isn't deep: a write-up is one step above home. The exception is an
    essay opened from the Essays page, which sits a second step up (`parent`), so
    Back goes essay → Essays → home, and the home bar takes both at once. */
-type Away = { home: false; view: 'project' | 'cv'; id?: string; parent?: string };
+type Away = {
+  home: false;
+  view: 'project' | 'cv';
+  id?: string;
+  parent?: string;
+  bare?: boolean; // arrived at just now: there's nothing beneath it yet (see arrive)
+};
 
 let stage: HTMLElement;
 const pages = new Map<string, HTMLElement>(); // every write-up, by id
@@ -198,7 +272,7 @@ const places = ((): Map<string | null, number> => {
   try { return new Map(JSON.parse(sessionStorage.getItem('places') ?? '[]')); } catch { return new Map(); }
 })();
 function keepPlaces(): void {
-  places.set(null, window.scrollY);
+  places.set(null, openId ? backTo(behind, window.scrollY) : window.scrollY);
   if (openId) places.set(openId, pages.get(openId)!.scrollTop);
   try { sessionStorage.setItem('places', JSON.stringify([...places])); } catch { /* storage is blocked: a reload starts at the top */ }
 }
@@ -210,20 +284,26 @@ function wanted(): string | null {
   return id && pages.has(id) ? id : null;
 }
 
-/* Keep the tab title in step with what's open, so moving around in-app matches
-   the per-project <title> the /p/ pages ship. */
+/* Keep the tab title in step with what's open (null: home), so moving around in-app
+   matches the per-project <title> the /p/ pages ship. And the page's official address
+   with it: that's the one an iPhone shares and bookmarks, not the address bar's. */
 const SITE_TITLE = 'Raphael Murray-Browne';
 // Home's own title (index.astro) leads with the site name, Tremayah, so Google's
 // site-name check sees it on the home page (see LandingLayout's structured data).
 const HOME_TITLE = `Tremayah — ${SITE_TITLE}`;
+function label(id: string | null): void {
+  const name = id && pages.get(id)!.querySelector('.writeup-title')?.textContent?.trim();
+  document.title = name ? `${name} — ${SITE_TITLE}` : HOME_TITLE;
+  const official = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (official) official.href = new URL(addressOf(id), official.href).href;
+}
 
 function show(id: string, y = 0): void {
   const page = layOut(id);
   if (y) page.scrollTop = y;
   openId = id;
   turned = performance.now();
-  const name = page.querySelector('.writeup-title')?.textContent?.trim();
-  document.title = name ? `${name} — ${SITE_TITLE}` : HOME_TITLE;
+  label(id);
   clipsShown(page);
 }
 /* Puts a write-up on the page. Its pictures come in several widths (see
@@ -263,8 +343,12 @@ function hide(id: string | null): void {
    the visitor back where they were. Where scrollbars take up room, hiding the
    page's own would shift the grid along: --scrollbar holds that gap open. */
 function lockScroll(on: boolean): void {
-  if (on) root.style.setProperty('--scrollbar', `${Math.max(0, window.innerWidth - root.clientWidth)}px`);
+  if (on) {
+    behind = placeNow(stage, window.scrollY, all('.landing-grid .tile:not(.tile--about), .more-tile'));
+    root.style.setProperty('--scrollbar', `${Math.max(0, window.innerWidth - root.clientWidth)}px`);
+  }
   root.classList.toggle('view-open', on);
+  if (!on) window.scrollTo(0, backTo(behind, window.scrollY)); // (the browser may have moved it meanwhile)
 }
 /* ...and what it covers can't be tabbed to, or read out. */
 function setBehind(on: boolean): void {
@@ -337,7 +421,7 @@ const closeView = (): Promise<void> => change(async () => {
     hide(openId);
     openId = null;
     turned = performance.now();
-    document.title = HOME_TITLE;
+    label(null);
     setBehind(false);
     lockScroll(false);
     if (!reduced()) all<HTMLImageElement>('.tile-img').filter((img) => !img.complete).forEach(holdPlace);
@@ -368,14 +452,17 @@ function originOf(el: HTMLElement): Point {
   return { x: mid(box.left, box.right, w), y: mid(box.top, box.bottom, h) };
 }
 const entry = (id: string, parent?: string): Away => ({ home: false, view: id === 'cv' ? 'cv' : 'project', id, parent });
+const addressOf = (id?: string | null): string => (id ? `/p/${id}/` : '/'); // (none: home's)
+const parentOf = (id: string): string | undefined => (id.includes('/') ? id.split('/')[0] : undefined); // an essay's: the Essays page
 
 function open(id: string, from: HTMLElement): void {
   if (busy || leaving || id === openId || !pages.has(id)) return;
+  arrive?.();
   const origin = originOf(from);
   const go = (step: 'pushState' | 'replaceState', to: string, parent?: string): void =>
-    history[step](entry(to, parent), '', `/p/${to}/`);
+    history[step](entry(to, parent), '', addressOf(to));
   const here = away();
-  const parent = id.includes('/') ? id.split('/')[0] : undefined; // an essay's: the Essays page
+  const parent = parentOf(id);
   if (!parent || here?.parent === parent) go(here ? 'replaceState' : 'pushState', id, parent);
   else {
     // It goes on top of the Essays page. (Which it's nearly always clicked on, but
@@ -394,9 +481,36 @@ function leave(home: boolean): void {
   next = null;
   const state = away();
   if (!state || leaving) return;
+  arrive?.();
+  const to = home ? undefined : state.parent; // (undefined: the home grid)
+  const steps = home && state.parent ? 2 : 1;
+  if (!isBeneath(to, steps)) {
+    history.replaceState(to ? entry(to) : { home: true }, '', addressOf(to));
+    sync();
+    return;
+  }
   leaving = window.setTimeout(() => { leaving = 0; }, 1000); // in case it never comes
-  history.go(home && state.parent ? -2 : -1);
+  history.go(-steps);
 }
+/* Whether that page is really there to step back to. A link to a section of the page
+   that's open (#…) puts another entry in between. And Chrome can lose the ones that went
+   beneath a page on arrival: a tab 50 steps deep has room for no more, and drops
+   untouched ones first. Stepping back would then leave the site. (A browser too old to
+   say keeps them.) */
+function isBeneath(id: string | undefined, steps: number): boolean {
+  const { navigation } = window as Partial<Window>;
+  if (!navigation?.currentEntry) return true;
+  const there = navigation.entries()[navigation.currentEntry.index - steps];
+  return !!there?.sameDocument && new URL(there.url!).pathname === addressOf(id);
+}
+
+/* Arriving straight at /p/<id>/, home goes beneath it (and an essay's Essays page), so
+   Back works as it would have from the grid. That means changing the address and back,
+   though, and a link to some words on the page (#:~:text=…, as Google's can be) comes to
+   nothing if it's done before the browser has found them. It looks when the page is first
+   drawn, and again once everything's in. So this waits for both (see init), unless a click
+   needs it sooner. */
+let arrive: (() => void) | undefined;
 
 function initHistory(initial: string | undefined, type: Promise<void>): void {
   const returning = !!history.state; // a reload, or Back from another site
@@ -404,20 +518,28 @@ function initHistory(initial: string | undefined, type: Promise<void>): void {
     // The home grid: mark this entry as the base, whatever an older build left on
     // it. A broken link lands here too (404.astro), and swaps its address for home's.
     history.replaceState({ home: true }, '', location.pathname === '/' ? null : '/');
-  } else if (wanted() !== initial) {
-    // Arriving straight at /p/<id>/: put home (and an essay's Essays page)
-    // beneath it, so Back works as it would have from the grid. A reload is
-    // already marked, with those entries still beneath it, so it's left alone.
-    const here = location.href;
-    const parent = initial.includes('/') ? initial.split('/')[0] : undefined;
-    history.replaceState({ home: true }, '', '/');
-    if (parent) history.pushState(entry(parent), '', `/p/${parent}/`);
-    history.pushState(entry(initial, parent), '', here);
+  } else if (wanted() !== initial || away()!.bare) {
+    // Just arrived. (A reload is already marked, with those entries still beneath it,
+    // so it's left alone.)
+    const parent = parentOf(initial);
+    history.replaceState({ ...entry(initial, parent), bare: true }, '');
+    arrive = () => {
+      arrive = undefined;
+      const here = location.href;
+      history.replaceState({ home: true }, '', '/');
+      if (parent) history.pushState(entry(parent), '', addressOf(parent));
+      history.pushState(entry(initial, parent), '', here);
+    };
   }
 
   const moved = (e?: PopStateEvent & { hasUAVisualTransition?: boolean }): void => {
     clearTimeout(leaving);
     leaving = 0;
+    // A link to a section of the page that's open. The browser has gone there by itself,
+    // on a new entry: all there is to do is mark which page that's for.
+    if (!history.state && openId && location.pathname === addressOf(openId)) {
+      history.replaceState(entry(openId, parentOf(openId)), '');
+    }
     // A swipe: the browser has already slid one page across the other itself.
     swiped = !!e?.hasUAVisualTransition;
     sync();
@@ -436,6 +558,7 @@ function initHistory(initial: string | undefined, type: Promise<void>): void {
   // (storage is blocked, or a phone threw the tab away and has forgotten).
   const takeOver = (): void => { history.scrollRestoration = 'manual'; };
   const putBack = (): void => { takeOver(); window.scrollTo(0, places.get(null)!); };
+  behind = { y: returning ? places.get(null) : 0, box: stage, width: stage.clientWidth, el: null, part: 0 };
   if (!returning) takeOver();
   else if (places.has(null)) {
     putBack();
@@ -569,9 +692,10 @@ function warm(e: Event): void {
    the top, so they're there by the time they're scrolled to (or printed). Not for
    someone who's asked their browser to save data, though: they still get each one
    as they reach it. */
+const saving = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
 let firstPhotos: Promise<unknown> = Promise.resolve(); // the ones on screen as the site loaded: they go first
 async function fetchRest(page: HTMLElement): Promise<void> {
-  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  if (saving) return;
   await firstPhotos;
   const queue = all<HTMLImageElement>('img[loading="lazy"]', page).values();
   const lane = async (): Promise<void> => {
@@ -601,7 +725,7 @@ const fetchTiles = (): Promise<void> => tiles ??= (async () => {
    If that fails too there's another at each page change, and when the connection's back. */
 const lost = new Set<HTMLImageElement>();
 const refetch = (img: HTMLImageElement): void => { if (img.isConnected && img.complete && !img.naturalWidth) img.src = img.src; };
-const findLost = (): void => lost.forEach((img) => { lost.delete(img); refetch(img); });
+const findLost = (): void => { lost.forEach((img) => { lost.delete(img); refetch(img); }); refetchType(); };
 function onLost(e: Event): void {
   const img = e.target;
   if (!(img instanceof HTMLImageElement)) return;
@@ -610,10 +734,24 @@ function onLost(e: Event): void {
   e.stopPropagation();
   setTimeout(refetch, 1000, img);
 }
+/* So would the first screen's typefaces. (Their stylesheet sees to itself: Typefaces.astro.
+   But it won't ask for a file again, so this adds the face by hand once it has come. The
+   & is for Safari, which hands back the same failure if it's asked for the same address.) */
+function refetchType(): void {
+  if (!document.fonts) return; // (some hardened browsers)
+  all<HTMLLinkElement>('link[data-family]').forEach(({ href, dataset: { family, weight, style } }) => {
+    const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, '') === family && f.weight === weight && f.style === style);
+    if (!faces.some((f) => f.status === 'error') || faces.some((f) => f.status === 'loaded')) return;
+    new FontFace(family!, `url("${href}&")`, { weight, style }).load().then((f) => document.fonts.add(f), () => {});
+  });
+}
 function initLost(): void {
   document.addEventListener('error', onLost, true);
+  document.fonts?.addEventListener('loadingerror', () => setTimeout(refetchType, 1000));
   window.addEventListener('online', findLost);
-  all<HTMLImageElement>('img:not([loading="lazy"])').forEach(refetch); // any that failed before this was listening
+  // Any that failed before this was listening:
+  all<HTMLImageElement>('img:not([loading="lazy"])').forEach(refetch);
+  refetchType();
 }
 /* The lighter copies of the pictures (scripts/pictures.mjs) are WebP, which Safari can't
    show on a Mac from before macOS 11. If one pixel of it won't load, it's the originals. */
@@ -695,6 +833,7 @@ function initCarousel(car: HTMLElement): void {
    screen; clicking again, or Escape, shuts it. Built the first time it's needed. */
 let lightbox: HTMLElement | null = null;
 let enlarged: HTMLImageElement | null = null; // the picture the keyboard was on
+let backShuts: { onclose: () => void; destroy(): void } | undefined; // see openLightbox
 function openLightbox(img: HTMLImageElement): void {
   enlarged = byKeyboard(img) ? img : null;
   if (!lightbox) {
@@ -727,6 +866,9 @@ function openLightbox(img: HTMLImageElement): void {
   stage.inert = true;
   turned = performance.now();
   lightbox.focus({ preventScroll: true });
+  // On an Android phone, Back shuts it too, rather than going home. (Only Chrome has these.)
+  const { CloseWatcher } = window as Window & { CloseWatcher?: new () => NonNullable<typeof backShuts> };
+  if (CloseWatcher) (backShuts = new CloseWatcher()).onclose = closeLightbox;
 }
 function closeLightbox(): void {
   if (!lightbox || !lightbox.classList.contains('lb-open')) return;
@@ -736,6 +878,7 @@ function closeLightbox(): void {
   setTimeout(() => { if (lightbox!.classList.contains('lb-out')) lightbox!.hidden = true; }, 180);
   stage.inert = false;
   turned = performance.now();
+  backShuts?.destroy();
   if (openId) (enlarged ?? pages.get(openId)!).focus({ preventScroll: true });
 }
 
@@ -926,6 +1069,7 @@ function initContactForm(form: HTMLFormElement): void {
       return;
     }
     clearTimeout(settling); // sending again before the last result has faded
+    const sent = message?.value;
     setState('working'); // blue + 3-dot animation (label hidden via CSS)
     const giveUp = new AbortController();
     const timer = setTimeout(() => giveUp.abort(), 30000);
@@ -942,7 +1086,7 @@ function initContactForm(form: HTMLFormElement): void {
         // says so in the reply: {"success": "false", …}.
         const reply = await res.json().catch(() => ({}));
         if (!res.ok || String(reply.success) === 'false') throw new Error(reply.message);
-        form.reset();
+        if (message?.value === sent) form.reset(); // (unless they've carried on writing)
         finish('sent', idleLabel);
       })
       .catch(() => finish('error', () => 'retry'))
@@ -966,7 +1110,7 @@ const THEME_LABEL: Record<string, string> = { viscera: 'viscera', haze: 'haze', 
 // The chosen theme and the pause both last as long as the page does, the way
 // the animations switch does (neither is saved between visits).
 let clipTheme = 'haze';
-let clipsPaused = false;
+let clipsPaused = saving; // (they're a megabyte or two each: someone saving data can press play)
 
 type Clips = {
   page: HTMLElement; // the write-up: its own scroller
@@ -1215,9 +1359,11 @@ const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(d
 /* Settles once the kit's stylesheet is in and the first screen's faces are too
    (or, if something's blocking them, as soon as that's clear). */
 async function typefaces(): Promise<void> {
-  const kit = document.querySelector<HTMLLinkElement>('link[data-kit]');
-  if (kit?.media === 'print') await new Promise((done) => { kit.addEventListener('load', done); kit.addEventListener('error', done); });
-  await Promise.allSettled(FACES.map((f) => document.fonts.load(`${f.weight} 1em ${f.family}`)));
+  await (window as Window & { kit?: Promise<void> }).kit; // (see Typefaces.astro)
+  const load = (faces: typeof ITALIC[]): Promise<unknown> =>
+    Promise.allSettled(faces.map((f) => document.fonts.load(`${f.style} ${f.weight} 1em ${f.family}`)));
+  await load(facesAt(location.pathname));
+  if (!saving) load([ITALIC]); // or an essay's words would shift when it's first opened
 }
 
 const heard = (img: HTMLImageElement, ...events: string[]): Promise<unknown> =>
@@ -1258,6 +1404,7 @@ function init(): void {
   all('.writeup', stage).forEach((page) => {
     pages.set(page.dataset.for!, page);
     initClips(page);
+    initPlace(page);
   });
   all('.carousel', stage).forEach(initCarousel);
   initLost(); // pictures that don't arrive get another go
@@ -1299,9 +1446,18 @@ function init(): void {
   // under static, anything that isn't going to fizzle in once its type is here.
   if (initial || reduced()) {
     Promise.race([type, wait(PATIENCE)]).then(() => {
-      if (place) pages.get(initial!)!.scrollTop = place; // again: its words have only now taken their real height
+      // Its words have only now taken their real height. So go again to where it was, or to
+      // the section that the link was for.
+      const page = pages.get(initial!);
+      if (place) page!.scrollTop = place;
+      else if (location.hash && page?.scrollTop) page.querySelector(':target')?.scrollIntoView();
       root.classList.add('ready');
       if (!busy) settle(); // the keyboard can't be handed to a page that's still hidden
+      // (Nothing's drawn in a tab in the background, or a page Chrome is loading ahead of
+      // time for an address it sees coming, until it's looked at. So this waits for that too.)
+      const drawn = (): void => { requestAnimationFrame(() => setTimeout(() => arrive?.(), 1000)); };
+      if (document.readyState === 'complete') drawn();
+      else window.addEventListener('load', drawn);
     });
     return;
   }
