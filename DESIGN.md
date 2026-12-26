@@ -145,6 +145,32 @@ Standard shape for a project writeup, top to bottom:
   them when it shuts, so the home page (which embeds every write-up) loads
   no video. Clips live in `public/images/<slug>/<clip>-<theme>.mp4` with a
   `.webp` poster beside each; record at the frame's shape, 1120 × 760.
+- **For Render Pipeline** — **new: Raphael chose these on 26 Dec 2026.**
+  - **Run-through** (`.clips.run`). The pinned window with stills in place of
+    clips, and a switch of models in place of themes. Every picture of one
+    model comes from one camera, so only the step changes. Two red dots, one
+    by the picture and one on the edge of the next step, line up as it
+    changes.
+  - **Tags** (`.tags`). Red lines from the parts of a picture to their names,
+    in hundredths of the picture's width. Names are paper-coloured with a red
+    edge. Up to 680px they become numbers, with the names underneath. They
+    never catch a click.
+  - **Drift** (`.drift`). A canvas over the hero, part way between two
+    pictures of the same thing. The edge between them wanders in clumps of
+    small squares, slowly, and takes no notice of the cursor.
+  - **Keys** (`.key`). Buttons that look like buttons. Anything raised (a
+    thick red bottom edge) can be pressed, and the one that's down and red is
+    what's chosen.
+  - **Deck** (`.try` › `.deck`). A wide picture with a row of keys joined on
+    underneath. Everything that can change the picture is in the deck, and
+    nothing on the picture itself can be pressed.
+  - **Log** (`.log`). Words with something small to drag under them in the
+    left third, and what it changes, large, in the rest.
+  - **Copy box** (`.skill`). A text file to take away: its name and one key on
+    top, and the text under them, which scrolls. For something worth copying
+    whole, like a prompt or a skill.
+  - **Shots** (`.shots`). One big picture and two small ones, each with a name
+    on a paper label in its corner.
 - `.proj-credits` — small left-aligned text at the foot of a page, for the
   sources of material that isn't Raphael's (a paper, open-licence pictures).
 

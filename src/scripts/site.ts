@@ -12,6 +12,7 @@
        submit, carousels, the lightbox and the pinned window of app clips
    ========================================================================== */
 import { ITALIC, facesAt } from '../type';
+import { initPipeline } from './render-pipeline';
 
 const root = document.documentElement;
 const all = <T extends HTMLElement>(sel: string, from: ParentNode = document): T[] =>
@@ -305,6 +306,7 @@ function show(id: string, y = 0): void {
   turned = performance.now();
   label(id);
   clipsShown(page);
+  stillsShown(page);
 }
 /* Puts a write-up on the page. Its pictures come in several widths (see
    scripts/pictures.mjs), and the browser has to pick before it knows how much
@@ -851,6 +853,8 @@ function openLightbox(img: HTMLImageElement): void {
   big.alt = img.alt;
   big.width = +(img.getAttribute('width') ?? img.naturalWidth);
   big.height = +(img.getAttribute('height') ?? img.naturalHeight);
+  if (img.clientWidth > big.width) { big.width *= 3; big.height *= 3; } // blown up on the page (a test render): it mustn't get smaller
+  big.style.imageRendering = getComputedStyle(img).imageRendering; // ...or lose its hard pixels
   big.style.setProperty('--ratio', String(big.width / big.height || 1));
   // Start with the size already on the page, then trade up to the original.
   big.src = img.currentSrc || img.src;
@@ -1327,6 +1331,7 @@ function initClips(page: HTMLElement): void {
   clipSets.set(page, c);
   all<HTMLInputElement>('.clip-theme input', box).forEach((r) =>
     r.addEventListener('change', () => { if (r.checked) setClipTheme(r.value); }));
+  keepPlace(page, box); // (choosing a theme used to scroll the page)
   all<HTMLButtonElement>('.pin-pause', box).forEach((b) =>
     b.addEventListener('click', () => setClipsPaused(!clipsPaused)));
   page.addEventListener('scroll', () => refreshClips(c), { passive: true });
@@ -1346,6 +1351,144 @@ function clipsHidden(page: HTMLElement): void {
   if (!c) return;
   c.open = false;
   [...c.win, ...c.inline].forEach(unloadClip);
+}
+
+/* ── Stills: one frame, several pictures (Render Pipeline) ───────────────────
+   The pinned window again, with stills in place of clips and a switch of models in
+   place of themes. Every picture says what it's of, in data-object and data-step. The
+   block carries the same two for what's chosen, and the picture on show is the one
+   that matches both. So a new model or step is only ever new lines in the page.
+
+   The pictures sit in the page inside the step they belong to, which is where a phone
+   shows them (and paper, and a page whose scripts haven't run). On anything wider
+   they're all moved into the pinned window, where a change plays the site's own wash.
+   Only the chosen model's pictures are laid out, so nobody fetches the others. */
+type Stills = {
+  page: HTMLElement; // the write-up: its own scroller
+  root: HTMLElement;
+  view: HTMLElement; // the window's frame
+  homes: Map<HTMLElement, HTMLElement>; // each picture (and its red lines), and where in the steps it came from
+  steps: HTMLElement[];
+  shown: string; // what the frame is showing
+  changing: boolean;
+};
+const stillSets = new Map<HTMLElement, Stills>();
+
+/* Are the steps showing their own pictures (phones, paper), or the window all of them? */
+let onPaper = false;
+const apart = (): boolean => compact() || onPaper;
+const chosen = (s: Stills): string => `${s.root.dataset.object} ${s.root.dataset.step}`;
+const pictures = (s: Stills): HTMLImageElement[] => all<HTMLImageElement>('[data-frame] img', s.root);
+const isChosen = (s: Stills, img: HTMLElement): boolean => `${img.dataset.object} ${img.dataset.step}` === chosen(s);
+
+/* The pictures (and the red lines over them) into the window, or back to their steps. */
+function houseStills(s: Stills): void {
+  s.homes.forEach((home, el) => {
+    const to = apart() ? home : s.view;
+    if (el.parentElement !== to) to.append(el);
+  });
+}
+function placeStills(s: Stills): void {
+  const { object, step } = s.root.dataset;
+  pictures(s).forEach((img) => {
+    const mine = img.dataset.object === object;
+    const on = mine && (apart() || img.dataset.step === step);
+    img.classList.toggle('near', mine);
+    img.classList.toggle('on', on);
+    img.tabIndex = on ? 0 : -1; // only what's on show can be tabbed to
+  });
+  s.root.dataset.showing = step; // (the red lines come and go by this)
+  const at = s.steps.findIndex((el) => el.dataset.step === step);
+  all('.pin-count i', s.root).forEach((d, i) => d.classList.toggle('on', i <= at));
+  all('[data-for-object]', s.root).forEach((el) => { el.hidden = el.dataset.forObject !== object; });
+  all('.pin-cap', s.root).forEach((el) => {
+    el.textContent = `${el.closest<HTMLElement>('.pin-step')?.dataset.step ?? step} · ${object}`;
+  });
+  s.shown = chosen(s);
+}
+/* Bring the frame up to date. The picture on show stays up until the next one has
+   arrived, so there's never an empty frame to look at. Then it changes under a wash,
+   or at once: on a phone, or with animations off. */
+async function showStill(s: Stills, instant = false): Promise<void> {
+  if (s.changing || chosen(s) === s.shown) return; // (a change under way picks up the latest when it ends)
+  if (apart()) { placeStills(s); return; }
+  s.changing = true;
+  const next = pictures(s).find((img) => isChosen(s, img));
+  next?.classList.add('near');
+  if (next && !next.complete) await Promise.race([answer(next), wait(1200)]);
+  if (instant || still()) placeStills(s);
+  else await wash(s.view, sizeOf(s.view), () => placeStills(s));
+  s.changing = false;
+  if (chosen(s) !== s.shown) showStill(s, instant);
+}
+/* The step whose top has passed the middle of the screen, as for the clips. */
+function stepStills(s: Stills, instant = false): void {
+  if (compact() || s.page.hidden) return;
+  const mid = s.page.getBoundingClientRect().top + s.page.clientHeight / 2;
+  let at = s.steps[0];
+  s.steps.forEach((el) => { if (el.getBoundingClientRect().top < mid) at = el; });
+  s.root.dataset.step = at.dataset.step!;
+  showStill(s, instant);
+}
+/* A switch stuck to the top of the screen (this one, and the clips' themes): a browser
+   that moves the focus to one of its buttons scrolls to where the button would be if it
+   wasn't stuck. So the page is put back where it was. */
+function keepPlace(page: HTMLElement, box: HTMLElement): void {
+  all('.clip-themes', box).forEach((themes) => {
+    let y: number | null = null;
+    const keep = (): void => { y = page.scrollTop; };
+    themes.addEventListener('pointerdown', keep);
+    themes.addEventListener('keydown', (e) => { if (e.key.startsWith('Arrow')) keep(); });
+    themes.addEventListener('click', (e) => { // (one for the label, then one for its button; arrow keys send the second)
+      if (y !== null) page.scrollTop = y;
+      else keep(); // (nothing was pressed first: a screen reader's click, or voice control's)
+      if (e.target instanceof HTMLInputElement) y = null;
+    });
+  });
+}
+function initStills(page: HTMLElement): void {
+  const box = page.querySelector<HTMLElement>('[data-stills]');
+  if (!box) return;
+  const s: Stills = {
+    page,
+    root: box,
+    view: box.querySelector<HTMLElement>('.pin-window [data-frame]')!,
+    homes: new Map(all('.pin-step :is([data-frame] img, .tags)', box).map((el) => [el, el.parentElement!] as const)),
+    steps: all('.pin-step', box),
+    shown: '',
+    changing: false,
+  };
+  stillSets.set(page, s);
+  const radios = all<HTMLInputElement>('.clip-theme input', box);
+  const read = (): void => radios.forEach((r) => {
+    r.parentElement!.classList.toggle('on', r.checked);
+    if (r.checked) box.dataset.object = r.value;
+  });
+  radios.forEach((r) => r.addEventListener('change', () => {
+    // On a phone, one model's list of names can be a line longer than another's. So the
+    // step across the middle of the screen is put back where it was.
+    const here = s.steps.find((el) => el.getBoundingClientRect().bottom > root.clientHeight / 2) ?? box;
+    const was = here.getBoundingClientRect().top;
+    read();
+    showStill(s);
+    page.scrollTop += here.getBoundingClientRect().top - was;
+  }));
+  keepPlace(page, box);
+  read(); // (a browser may remember the choice from last time)
+  houseStills(s);
+  placeStills(s);
+  page.addEventListener('scroll', () => stepStills(s), { passive: true });
+  narrow.addEventListener('change', () => { houseStills(s); placeStills(s); stepStills(s, true); });
+  ['beforeprint', 'afterprint'].forEach((type) => window.addEventListener(type, () => {
+    onPaper = type === 'beforeprint';
+    houseStills(s);
+    placeStills(s);
+  }));
+}
+/* A write-up has just been put on the page: start from the step that's in view. */
+function stillsShown(page: HTMLElement): void {
+  const s = stillSets.get(page);
+  if (s) stepStills(s, true);
 }
 
 /* ── Load-in ──────────────────────────────────────────────────────────────
@@ -1404,6 +1547,8 @@ function init(): void {
   all('.writeup', stage).forEach((page) => {
     pages.set(page.dataset.for!, page);
     initClips(page);
+    initStills(page);
+    initPipeline(page);
     initPlace(page);
   });
   all('.carousel', stage).forEach(initCarousel);

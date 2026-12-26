@@ -13,6 +13,7 @@ export const OPENABLE_IDS = [
   'essays', // Design Culture essays (more works)
   'topography-table', // Topography Table (personal project, in more works)
   'design-sprint', // Hiri Hut, the design sprint (more works)
+  'render-pipeline', // Render Pipeline, his Claude skill for rendering CAD models (more works)
   // 'trebuchet' — the page exists (src/content/projects/trebuchet.md, images in
   // public/images/trebuchet/) but is deliberately NOT listed while its
   // paragraphs are still one-line briefs written in the third person. Leaving it

@@ -122,10 +122,14 @@ html.view-open { overflow: hidden; }
 html.view-open .landing-page { padding-right: var(--scrollbar, 0px); }
 /* The page behind is inert as well, but Safari still finds words in it: with ⌘F, or for
    a link to some words. Then it scrolls the write-up away to show something that can't be
-   seen. It doesn't find hidden ones. (The pictures stay, so home comes back as quickly.) */
+   seen. It doesn't find hidden ones. (The pictures stay, so home comes back as
+   quickly. Not on a phone, held either way: an iPhone would show them under a write-up's
+   foot, through its toolbar.) */
 @supports (font: -apple-system-body) { /* (only Safari's engine has that font) */
   html.ready :is(.landing-grid, .more-grid)[inert] { visibility: hidden; }
-  html.ready :is(.landing-grid, .more-grid)[inert] .tile-img { visibility: visible; }
+  @media (min-width: 681px) and (min-height: 501px) {
+    html.ready :is(.landing-grid, .more-grid)[inert] .tile-img { visibility: visible; }
+  }
 }
 .stage {
   position: relative;
@@ -1669,6 +1673,312 @@ html.reduce-motion .pin-pause { display: none; }
   .pin-clip { display: block; width: 100%; margin: 0.2rem 0 0.9rem; }
 }
 
+/* ── Stills (Render Pipeline) ───────────────────────────────────────────────
+   Pictures that share one frame, one showing at a time (site.ts → initStills). The
+   frame itself is the pinned window's (.pin-frame). The page already carries .near
+   and .on for the state it opens in, so it's right before the script runs. */
+[data-stills] [data-frame] img {
+  position: absolute;
+  inset: 0;
+  display: none; /* a model that isn't chosen: not laid out, so not fetched */
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  object-fit: cover;
+  visibility: hidden;
+  cursor: zoom-in;
+}
+[data-stills] [data-frame] img.near { display: block; }
+[data-stills] [data-frame] img.on { visibility: visible; }
+[data-stills] [data-frame] img[data-step='test'] { image-rendering: pixelated; } /* a 30% test, blown up: its pixels are the point */
+
+/* ── Run-through (Render Pipeline) ───────────────────────────────────────────
+   Four models going through the same steps. It borrows the pinned window's own
+   classes (.clips, .clip-themes, .pin…), so it looks and scrolls exactly like
+   Panopsis; only what's inside the frame is new. */
+.run { --frame-bg: #c9cbcd; }
+.run-icon { flex: none; width: 1.13em; height: 1.13em; fill: currentColor; shape-rendering: crispEdges; }
+
+/* Two red dots say when the picture's about to change. One stays by the picture,
+   halfway down the screen. The other sits on the edge of the next step and scrolls with
+   it. When they're side by side, that step's picture fizzles in. */
+@media (min-width: 681px) {
+  .run .pin-step { position: relative; }
+  .run .pin-step + .pin-step::after,
+  .run .pin-window::before {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background: var(--title-color);
+  }
+  .run .pin-step + .pin-step::after { top: -5px; right: calc(var(--gap-sm) / -2 + 2px); }
+  .run .pin-window::before { top: calc(var(--screen) / 2 - var(--pin-top) - 5px); left: calc(var(--gap-sm) / -2 + 2px); }
+}
+
+/* ── Tags (Render Pipeline) ──────────────────────────────────────────────────
+   Red lines from the parts of a picture to their names. Everything is placed in
+   hundredths of the frame's width (cqw), so it holds at any size: --x and --y are the
+   spot on the part, --ny how far down the name sits, against the left side or the right.
+   The line runs under the name, so it always meets it, however long the name gets. */
+[data-stills] :is([data-frame], .pin-clip) { container-type: inline-size; }
+.project-body .tags {
+  position: absolute;
+  inset: 0;
+  z-index: 5; /* over the wash: the names hold still while the picture changes */
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  pointer-events: none; /* a click still opens the picture */
+  font-family: var(--nav-font);
+  font-weight: 700;
+  font-size: clamp(0.62rem, 1.72cqw, 0.95rem);
+  line-height: 1.2;
+  color: var(--body-color);
+}
+.project-body .tags[hidden] { display: none; }
+.pin-window .tags { display: none; }
+[data-showing='names'] .pin-window .tags:not([hidden]) { display: block; }
+.tags li { position: static; margin: 0; }
+.tags svg { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 1120 / 760; }
+.tags path { fill: none; stroke: currentColor; stroke-width: 0.18; stroke-dasharray: 1; animation: tag-line 0.45s cubic-bezier(0.3, 0, 0.2, 1) calc(var(--i) * 55ms) backwards; }
+.tags i {
+  position: absolute;
+  left: calc(var(--x) * 1cqw);
+  top: calc(var(--y) * 1cqw);
+  width: 0.62em;
+  height: 0.62em;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  outline: 1.5px solid var(--bg); /* so it shows on a red part */
+}
+.tags span {
+  position: absolute;
+  top: calc(var(--ny) * 1cqw);
+  left: 1.6cqw;
+  padding: 0.24em 0.5em 0.3em;
+  transform: translateY(-50%);
+  border: 1.5px solid currentColor;
+  background: var(--bg);
+  text-align: left;
+  white-space: nowrap;
+  animation: tag-name 0.01s linear calc(var(--i) * 55ms) backwards;
+}
+.tags .r span { left: auto; right: 1.6cqw; }
+@keyframes tag-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes tag-name { from { visibility: hidden; } }
+html.reduce-motion .tags :is(path, span) { animation: none; }
+
+/* ── The picture at the top (Render Pipeline) ────────────────────────────────
+   A canvas over the cover, drifting (render-pipeline.ts → drift). A click goes
+   through it to the cover underneath, which opens as on any other page. */
+.wrap-hero:has(.drift) { position: relative; }
+.drift { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+
+/* ── Keys (Render Pipeline) ──────────────────────────────────────────────────
+   Buttons that look like buttons: anything raised can be pressed, and the one that's
+   down and red is what's chosen. */
+.key {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  padding: 0.5em 0.75em;
+  border: 1.5px solid var(--title-color);
+  border-bottom-width: 5px;
+  border-radius: 0;
+  background: #fff;
+  color: var(--title-color);
+  font: 700 clamp(0.8rem, 1.15vw, 0.95rem) / 1.15 var(--nav-font);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.key:is(:active, .on) { height: calc(100% - 3.5px); margin-top: 3.5px; border-bottom-width: 1.5px; }
+.key.on { background: var(--title-color); color: #fff; }
+.key:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+@media (hover: hover) { .key:not(.on):hover { background: var(--highlight); border-color: var(--highlight); color: #fff; } }
+@media (forced-colors: active) { .key.on { text-decoration: underline; } }
+
+/* ── Try for yourself (Render Pipeline) ──────────────────────────────────────
+   One wide picture, and a deck of keys joined on underneath: part, material, setting.
+   On a short screen the picture gives up a little floor, so the two always fit
+   together. */
+.try, .log, .shots { clear: both; margin-top: var(--gap-lg); text-align: left; }
+.project-body .run + .try { margin-top: calc(var(--gap-lg) / 2); }
+.project-body .try h2 { margin: 0 0 0.6rem; }
+.project-body .try-intro { margin: 0 0 1rem; text-align: left; }
+.try-frame {
+  position: relative;
+  aspect-ratio: 2306 / 1026;
+  max-height: max(calc(var(--screen) - 13.4rem), 39vw);
+  overflow: hidden;
+  background: #161616;
+  outline: 1.5px solid var(--title-color);
+}
+.try-stage { position: absolute; inset: 0 0 auto; aspect-ratio: 2306 / 1026; }
+.project-body .try-stage :is(canvas, svg, img) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; margin: 0; }
+.try-outlines g { opacity: 0; fill: none; stroke-linejoin: round; }
+.try-outlines path { stroke: #fff; stroke-width: 6; }
+.try-outlines path + path { stroke: var(--highlight); stroke-width: 3; }
+[data-outline='wing'] [data-of='wing'], [data-outline='vertebra'] [data-of='vertebra'], [data-outline='tendon'] [data-of='tendon'], [data-outline='claw'] [data-of='claw'] { opacity: 1; }
+.deck {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.5fr) minmax(0, 0.98fr);
+  margin: 0 -1.5px;
+  border: 1.5px solid var(--title-color);
+  border-top: 0;
+  background: var(--bg);
+}
+.deck > div { display: flex; flex-direction: column; padding: 0.75rem 0.9rem 0.95rem; }
+.deck > div + div { border-left: 1.5px solid var(--title-color); }
+.project-body .deck-field { margin: 0 0 0.6rem; font: 700 clamp(0.75rem, 1.1vw, 0.9rem) / 1.2 var(--nav-font); color: var(--fg); text-align: left; }
+.deck > div > div { flex: 1; display: grid; gap: 0.5rem; }
+.deck > div > div[hidden] { display: none; }
+.deck-parts { grid-template-columns: 1fr 1fr; }
+.deck-materials { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.deck-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.deck-materials .key { flex-direction: column; justify-content: flex-start; gap: 0.5em; padding: 0.6em 0.3em 0.5em; font-size: 0.82rem; text-align: center; }
+.deck-settings .key { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0.5em; padding: 0.42em; font-size: 0.82rem; text-align: center; }
+/* A little ball of each material and a thumbnail of each setting, each from one strip. */
+.ball { flex: none; width: 3.3rem; aspect-ratio: 1; background: url('/images/render-pipeline/try/materials.webp') calc(var(--n) * 10%) 0 / 1100% 100% no-repeat; }
+[data-ball='red'] { --n: 0; } [data-ball='pearl'] { --n: 1; } [data-ball='brass'] { --n: 2; } [data-ball='blued'] { --n: 3; }
+[data-ball='porcelain'] { --n: 4; } [data-ball='chrome'] { --n: 5; } [data-ball='walnut'] { --n: 6; } [data-ball='silicone'] { --n: 7; }
+[data-ball='steel'] { --n: 8; } [data-ball='glow'] { --n: 9; } [data-ball='rubber'] { --n: 10; }
+.thumb { flex: none; aspect-ratio: 3 / 2; background: url('/images/render-pipeline/try/settings.webp') 0 0 / 300% 100% no-repeat; }
+[data-setting='pool'] .thumb { background-position: 50% 0; }
+[data-setting='salt'] .thumb { background-position: 100% 0; }
+
+@media (max-width: 960px) { /* a row each */
+  .deck { grid-template-columns: minmax(0, 1fr); }
+  .deck > div + div { border-top: 1.5px solid var(--title-color); border-left: 0; }
+  .deck-parts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .deck-settings .thumb { max-height: 5rem; background-position-y: center; background-size: 300% auto; }
+}
+
+/* ── Cut from a log (Render Pipeline) ────────────────────────────────────────
+   The part's render, and beside it, small, the end of the log it's cut from. Drag the
+   part around the log and its grain follows (render-pipeline.ts → cutLog). Without
+   WebGL there are two still pictures instead, and nothing to drag. */
+.log { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: var(--gap-sm); align-items: center; }
+.project-body .log h2 { margin: 0 0 var(--gap-sm); }
+.log p { text-align: left; }
+.log-view, .log-end { position: relative; }
+.log-view { aspect-ratio: 1512 / 1026; overflow: hidden; background: #a9a7a5; outline: 1.5px solid var(--title-color); }
+.log-end { width: min(100%, 15rem); aspect-ratio: 1; margin: 0.6rem 0 0 -0.4rem; }
+.project-body .log :is(.log-view, .log-end) > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; margin: 0; object-fit: cover; }
+.log.live :is(.log-view, .log-end) > img, .log:not(.live) :is(canvas, svg, .log-tag) { visibility: hidden; }
+.log-end svg { overflow: visible; cursor: crosshair; touch-action: pan-y; }
+.project-body .log-tag { margin: 1.3rem 0 0; font: 700 clamp(0.75rem, 1.1vw, 0.92rem) / 1.35 var(--nav-font); color: var(--title-color); }
+.log-where { display: inline-block; padding: 0.02em 0.4em 0.1em; background: var(--title-color); color: #fff; }
+.log-grip { display: block; cursor: grab; touch-action: none; }
+.log-grip:focus { outline: 2px solid transparent; } /* it turns blue instead */
+.log-grip polygon { fill: var(--title-color); fill-opacity: 0.88; stroke: #fff; stroke-width: 9; paint-order: stroke; }
+.log-grip path { fill: none; stroke: #fff; stroke-width: 9; }
+.log-grip .tips { fill: #fff; stroke: none; }
+.log-grip:is(:hover, :focus-visible) polygon, .holding .log-grip polygon { fill: var(--highlight); }
+.log.holding, .log.holding * { cursor: grabbing; }
+/* (until it's been dragged once, a ring goes out from the part now and then) */
+.log-pulse { fill: none; stroke: var(--title-color); stroke-width: 5; stroke-dasharray: 14 12; opacity: 0; animation: log-pulse 1.8s ease-out infinite; }
+.log.used .log-pulse, html.reduce-motion .log-pulse { animation: none; }
+@keyframes log-pulse { from { opacity: 1; r: 96px; } to { opacity: 0; r: 190px; } }
+
+/* ── More renders (Render Pipeline) ──────────────────────────────────────────
+   One big picture and two smaller ones beside it, each with a name on it. */
+.project-body .shots h2 { margin: 0 0 var(--gap-sm); }
+.shots-grid { display: grid; grid-template-columns: minmax(0, 2.06fr) minmax(0, 1fr); gap: var(--gap-sm); }
+.shots figure { position: relative; margin: 0; }
+.shots figure:first-child { grid-row: span 2; }
+.project-body .shots img { width: 100%; height: 100%; margin: 0; object-fit: cover; outline: 1.5px solid var(--title-color); }
+.shots figcaption {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.75rem;
+  padding: 0.28em 0.55em 0.34em;
+  border: 1.5px solid var(--title-color);
+  background: var(--bg);
+  color: var(--title-color);
+  font: 700 clamp(0.72rem, 1.05vw, 0.88rem) / 1.2 var(--nav-font);
+}
+
+/* ── Get the skill (Render Pipeline) ─────────────────────────────────────────
+   A text file to take away: its name and a key to copy it, joined on to the text. */
+.skill { clear: both; margin-top: var(--gap-lg); text-align: left; }
+.project-body .skill h2 { margin: 0 0 0.6rem; }
+.project-body .skill > p { max-width: 46rem; margin: 0 0 1rem; text-align: left; }
+.skill-box { border: 1.5px solid var(--title-color); background: var(--bg); }
+.skill-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.55rem 0.6rem 0.6rem 0.9rem; border-bottom: 1.5px solid var(--title-color); }
+.skill-name { color: var(--fg); font: 700 clamp(0.75rem, 1.1vw, 0.9rem) / 1.2 var(--nav-font); }
+.skill-bar .key { justify-content: center; min-width: 6.4em; height: 2.6rem; }
+.skill-bar .key.on, .skill-bar .key:active { height: calc(2.6rem - 3.5px); }
+.project-body .skill-text {
+  max-height: 19rem;
+  margin: 0;
+  padding: 0.9rem;
+  overflow: auto;
+  background: none;
+  color: var(--fg);
+  font: 400 clamp(0.75rem, 1.05vw, 0.86rem) / 1.6 var(--nav-font);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.skill-text:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+
+/* A phone gets each block in one column, with the words above their picture and
+   whatever you press right under it. The names have no room on the picture: it gets
+   numbers, and the names run on underneath. */
+@media (max-width: 680px) {
+  .run .pin-step { align-items: stretch; }
+  .run .clip-themes { box-shadow: -2px 0 var(--bg), 2px 0 var(--bg); } /* covers the pictures' outlines as they pass under it */
+  .run .pin-step h2 { align-self: flex-start; }
+  .run .pin-clip { position: relative; margin-top: 0.7rem; }
+  .project-body .run + .try { margin-top: var(--gap-lg); }
+  .try-frame { aspect-ratio: 0.95; max-height: none; }
+  .try-stage { inset: 50% auto auto 50%; width: 241%; transform: translate(-50%, -50%); }
+  .key { padding: 0.62em 0.6em; font-size: 0.85rem; }
+  .deck > div { padding: 0.7rem 0.7rem 0.9rem; }
+  .deck-parts { grid-template-columns: 1fr 1fr; }
+  .deck-parts .key { min-height: 2.9rem; }
+  .deck-materials { grid-template-columns: 1fr 1fr; }
+  .deck-materials .key { flex-direction: row; justify-content: flex-start; gap: 0.6em; padding: 0.4em 0.5em; font-size: 0.8rem; text-align: left; }
+  .deck-settings .key { font-size: 0.78rem; }
+  .ball { width: 2.3rem; }
+  .log { display: flex; flex-direction: column; align-items: stretch; gap: 0.9rem; }
+  .log-words { display: contents; } /* so the picture can go between the words and the log */
+  .project-body .log h2 { align-self: flex-start; margin: 0; }
+  .project-body .log-words > p { margin: 0; }
+  .log-view { order: 1; }
+  .log-pick { order: 2; }
+  .project-body .log-tag { margin-top: 0; }
+  .log-end { width: min(72%, 15rem); margin: 0.6rem auto 0; }
+  .shots-grid { grid-template-columns: minmax(0, 1fr); }
+  .shots figure:first-child { grid-row: auto; }
+}
+@media (max-width: 680px), print {
+  .project-body .tags { position: static; margin: 0.6rem 0 0; font-size: 0.78rem; line-height: 1.75; counter-reset: tag; text-align: left; }
+  .tags li { display: inline-block; counter-increment: tag; margin-right: 0.7em; white-space: nowrap; }
+  .tags li::before { content: counter(tag); display: inline-block; min-width: 1.45em; margin-right: 0.4em; background: var(--body-color); color: #fff; line-height: 1.45; text-align: center; }
+  .tags svg, .tags br { display: none; }
+  .tags i { display: grid; place-items: center; width: 1.45em; height: 1.45em; color: #fff; background: var(--body-color); outline-width: 1px; font-size: 0.68rem; font-style: normal; line-height: 1; }
+  .tags i::before { content: counter(tag); }
+  [data-stills] .tags span { position: static; display: inline; padding: 0; border: 0; background: none; animation: none; }
+}
+/* On paper, and without scripts, each step shows its own picture, and there's nothing
+   to press. */
+html:not(.js) .run .pin { display: block; }
+html:not(.js) .run .pin-clip { display: block; position: relative; width: min(100%, 44rem); }
+html:not(.js) :is(.deck, .try-intro, .run .clip-themes, .run .pin-window, .skill-bar .key) { display: none; }
+@media print {
+  .run .pin-clip { display: block !important; position: relative; width: min(100%, 24rem); break-inside: avoid; }
+  .run .pin-step::after, .run .clip-themes, .deck, .try-intro, .log-tag, .log-grip, .try:not(.ready), .skill { display: none !important; }
+  .log { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); break-inside: avoid; }
+}
+
 /* ── Hero pair: 2-up landscape (3:2) ───────────────
    Use <div class="hero-pair"> for two side-by-side
    hero images above the body text. */
@@ -1972,7 +2282,15 @@ html.bg-texture .nav-desc.is-pinned { background: var(--bg); }
   .essay-tile { padding: 1rem; }
   .essay-tile-title { font-size: 1.5rem; }
   .essay-tile-meta { font-size: 0.8rem; }
-  @media (max-width: 680px) { .nav-essays-label { font-size: 9vw; } }
+  .project-body .tags { font-size: clamp(0.62rem, 1.1vw, 0.95rem); }
+  .tags i { left: calc(var(--x) * 1%); top: calc(var(--y) * 1% / 0.67857); }
+  .tags span { top: calc(var(--ny) * 1% / 0.67857); left: 1.6%; }
+  .tags .r span { right: 1.6%; }
+  @media (max-width: 680px) {
+    .nav-essays-label { font-size: 9vw; }
+    .project-body .tags { font-size: 0.78rem; }
+    .tags i { top: calc(var(--y) * (100vw - 2 * var(--grid-pad)) / 100); }
+  }
   @media (min-width: 681px) and (max-width: 860px) { .tile-title { font-size: clamp(0.5rem, 2.85vw - 0.72rem, 0.85rem); } }
   @media (min-width: 681px) and (max-width: 1024px) { .contact-name { font-size: 3.2vw; } }
 }
