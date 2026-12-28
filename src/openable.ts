@@ -5,15 +5,15 @@
    src/content/projects/. */
 export const OPENABLE_IDS = [
   'exploration', // Acrylic Sandwich Lamps (landing)
-  'keycaps', // Porcelain Keycaps (landing)
-  'table-tennis-bat', // Table Tennis Bat (landing)
-  'panopsis', // Panopsis, the reading and mind-map app (first in more works)
+  'keycaps', // Porcelain Keycaps (first in more works)
+  'table-tennis-bat', // Table Tennis Bat (more works)
+  'panopsis', // Panopsis, the reading and mind-map app (more works)
   'living-lamp', // Living Lamp (more works)
-  'progression', // Smart Jewellery (more works)
+  'progression', // Smart Jewellery (landing)
   'essays', // Design Culture essays (more works)
   'topography-table', // Topography Table (personal project, in more works)
   'design-sprint', // Hiri Hut, the design sprint (more works)
-  'render-pipeline', // Render Pipeline, his Claude skill for rendering CAD models (more works)
+  'render-pipeline', // Render Pipeline, his Claude skill for rendering CAD models (landing)
   // 'trebuchet' — the page exists (src/content/projects/trebuchet.md, images in
   // public/images/trebuchet/) but is deliberately NOT listed while its
   // paragraphs are still one-line briefs written in the third person. Leaving it

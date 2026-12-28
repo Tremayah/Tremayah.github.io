@@ -16,8 +16,9 @@ const projects = defineCollection({
     // prototype, or a resolved product. Drives a SECOND caption-band chip,
     // shown to the left of the scope one. Optional — omit it (e.g. the Essays
     // text tile) and no stage chip is rendered. 'app' is for software that's in
-    // use rather than a stage of an object (Panopsis).
-    stage: z.enum(['concept', 'prototype', 'product', 'app']).optional(),
+    // use rather than a stage of an object (Panopsis), and 'skill' for a Claude
+    // skill (Render Pipeline).
+    stage: z.enum(['concept', 'prototype', 'product', 'app', 'skill']).optional(),
     // How the project was run, when that's worth saying (a design sprint).
     // Drives a THIRD caption-band chip, left of the stage one. Optional — most
     // projects omit it and get no such chip.
@@ -30,6 +31,10 @@ const projects = defineCollection({
     // Landing-page tile image. Projects without a cover are hidden from the
     // landing grid and the nav (e.g. placeholder stubs).
     cover: z.string().optional(),
+    // A different picture for the tile alone, for when the cover is made for the
+    // write-up (Render Pipeline's is the first moment of a moving one). Optional:
+    // the tile shows the cover without it. Link previews use it too.
+    tile: z.string().optional(),
   }),
 });
 

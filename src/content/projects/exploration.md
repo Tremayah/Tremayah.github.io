@@ -10,7 +10,7 @@ order: 5
 cover: "/images/exploration/lamp-corian.jpg"
 ---
 
-Acrylic sandwich lamps were the result of a university project requiring 10 products to be made with optimisation for batch production with the aim of selling them at the Bovey Tracey Craft Fair.
+Acrylic sandwich lamps were the result of a university project requiring 10 products to be made with optimisation for batch production with the aim of selling them at the Bovey Tracey Craft Fair. I sold two.
 
 <p class="proj-clear">The lamps were made from layers of 5mm clear acrylic as the “filling” of the sandwich, and then a variety of materials made up the “bread”. The materials in question were:</p>
 

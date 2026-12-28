@@ -79,7 +79,7 @@ Drop a new `.md` file into `src/content/projects/`. Frontmatter fields: `title`,
 `description`, `year`, `category`, `tags`, `scope` (`"personal"` for personal work — drives
 the caption tag chip; omit for university), `stage` and `format` (two more optional tag chips:
 how far it got, and whether it was a `"design sprint"`), `order` (controls position in the grid — lower
-numbers first), and `cover` (the tile/article image). **Projects without a `cover` are
+numbers first), and `cover` (the tile/article image; an optional `tile` gives the tile its own). **Projects without a `cover` are
 hidden from the landing grid** — handy for stubs that aren't ready yet.
 
 To actually put a project on the grid, give it a slot in the `cells` array near the top of

@@ -1,6 +1,6 @@
 ---
 title: "Living Lamp"
-description: "A lamp that — just like its owner — moves, responds, and evolves."
+description: "A first step towards a lamp that — just like its owner — moves, responds, and evolves."
 year: 2025
 date: "2025-05"
 category: "Product Design"
@@ -56,6 +56,6 @@ A flat base would have to be impractically heavy; a wall clamp commits you to on
 
 ## What I learnt
 
-I didn't get everything I wanted. The plan had three phases — a lamp; then a lamp that makes the occasional pseudo-random movement; then a lamp that tracks and follows your hand — and at week 11 of 12, even phase one was looking optimistic. The lamp ended up on a fixed clamp rather than the rotating, gesture-following base I'd imagined.
+I didn't get everything I wanted. The plan had three phases — a lamp; then a lamp that makes the occasional pseudo-random movement; then a lamp that tracks and follows your hand — and at week 11 of 12, even phase one was looking optimistic. The lamp ended up on a fixed clamp rather than the rotating, gesture-following base I'd imagined, and I never got round to mechanising it. It was more an exploration in that direction than a lamp that moves by itself.
 
-Even so, it's the project I'm proudest of. I broke the ice with coding, electronics, mechanical design and metalwork all at once, and came away with real, quantifiable experience in each. The Living Lamp is far from over — it's become a passion project I'll keep building well past the deadline, learning robotics and AI as I go, until each lamp can respond to and evolve with its owner.
+Even so, it's the project I'm proudest of. I broke the ice with coding, electronics, mechanical design and metalwork all at once, and came away with real, quantifiable experience in each. I'll explore IoT and AI embodiment in future projects.

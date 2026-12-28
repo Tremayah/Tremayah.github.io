@@ -35,12 +35,12 @@ The main build focused on ceramic, and specifically on the problems of casting p
   <img loading="lazy" decoding="async" src="/images/keycaps/img_3580.webp" alt="Cast keycaps before firing" />
 </div>
 
-Wall thickness varied with how long the slip sat in the mould before pouring out — the longer it sat, the thicker the wall. That variation was deliberate: a search for the balance between interior space for the switch stem and the strength of the wall. In the end I favoured the thinnest walls that survived firing, since the thicker ones simply didn't leave enough room inside.
+Wall thickness varied with how long the slip sat in the mould before pouring out — the longer it sat, the thicker the wall. That variation was deliberate: a search for the balance between interior space for the switch stem and the strength of the wall. In the end I favoured the thinnest walls that survived firing, since the thicker ones simply didn't leave enough room inside. The finished keycaps do fit over a switch, but I never got round to adding the connector that attaches them to one.
 
 <div class="carousel">
   <img loading="lazy" decoding="async" src="/images/keycaps/idg_20251209_131410_990.webp" alt="Finished porcelain keycaps" />
   <img loading="lazy" decoding="async" src="/images/keycaps/idg_20251209_131502_423.webp" alt="Finished keycaps detail" />
-  <img loading="lazy" decoding="async" src="/images/keycaps/idg_20251209_131520_977.webp" alt="Keycaps on a switch" />
+  <img loading="lazy" decoding="async" src="/images/keycaps/idg_20251209_131520_977.webp" alt="Finished keycaps from above" />
 </div>
 
 They came out very pretty and feel wonderful to touch. The one surprise was scale: the shrinkage in the second firing — or maybe an illusion of the glaze — left them feeling suddenly smaller than I'd expected.

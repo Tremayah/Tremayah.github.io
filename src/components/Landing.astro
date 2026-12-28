@@ -50,7 +50,7 @@ const data = (id: string) => {
   return {
     id,
     title: e?.data.title ?? id,
-    cover: e?.data.cover,
+    cover: e?.data.tile ?? e?.data.cover,
     desc: e?.data.description ?? '',
     // The caption-band tag chip (university vs personal) — set per project in
     // its frontmatter (`scope`), so both kinds share one landing page.
@@ -80,14 +80,15 @@ const isUC = (id: string): boolean => UNDER_CONSTRUCTION.has(id);
 // and university projects now live together on this one page, told apart by the
 // tag on each caption; there's no separate "personal projects" view any more.
 // Reading order (top-left to bottom-right, continuing into "more works" below)
-// is: Sandwich Lamps, Smart Jewellery, Topography Table, Panopsis, Living Lamp,
-// Porcelain Keycaps, Table Tennis Bat, Hiri Hut (the design sprint), Trebuchet.
+// is Raphael's own ranking for employers (28 Dec 2026): Sandwich Lamps, Render
+// Pipeline, Smart Jewellery, Porcelain Keycaps, Panopsis, Living Lamp, Hiri Hut
+// (the design sprint), Topography Table, Table Tennis Bat, then Trebuchet.
 const cells = [
   { kind: 'name' as const },
   { kind: 'photo' as const, ...data('exploration') },
-  { kind: 'photo' as const, ...data('progression') },
+  { kind: 'photo' as const, ...data('render-pipeline') },
   { kind: 'about' as const },
-  { kind: 'photo' as const, ...data('topography-table') },
+  { kind: 'photo' as const, ...data('progression') },
   { kind: 'nav' as const },
 ];
 
@@ -95,12 +96,12 @@ const cells = [
 // Continues the reading order from the main grid above; the Essays text tile
 // (not part of that ordered set) trails at the very end.
 const moreWorks = [
+  { kind: 'photo' as const, ...data('keycaps') },
   { kind: 'photo' as const, ...data('panopsis') },
   { kind: 'photo' as const, ...data('living-lamp') },
-  { kind: 'photo' as const, ...data('keycaps') },
-  { kind: 'photo' as const, ...data('table-tennis-bat') },
   { kind: 'photo' as const, ...data('design-sprint') },
-  { kind: 'photo' as const, ...data('render-pipeline') },
+  { kind: 'photo' as const, ...data('topography-table') },
+  { kind: 'photo' as const, ...data('table-tennis-bat') },
   // Trebuchet belongs here and its tile is ready, but it's held back while the
   // write-up is still a skeleton of one-line briefs. Restore this line together
   // with its id in src/openable.ts:

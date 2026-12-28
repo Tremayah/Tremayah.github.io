@@ -251,6 +251,7 @@ lean on `--gap-lg` between movements.
 | `--cap` | `clamp(1.5rem, 2.3vw, 2rem)` | caption band height |
 | `--marquee-h` | `clamp(2rem, 4.4vw, 3rem)` | sticky home bar height |
 | `--tag-app` | `var(--fg)` | the **app** chip (software in use; Panopsis) |
+| `--tag-skill` | `#7b2fd6` | the **skill** chip (a Claude skill; Render Pipeline) |
 
 Other hard-coded colors: `#ff4d4d` (UC badges), `#fff` (text on red/dark),
 `#f1f1f1` (placeholder bg), `rgba(28,28,28,0.55)` (carousel controls),

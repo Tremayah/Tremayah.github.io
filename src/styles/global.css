@@ -44,6 +44,9 @@
      no hue at all, so it sits clear of the personal orange it shares a caption
      with and of every chip colour above. */
   --tag-app:       var(--fg);
+  /* A Claude skill (Render Pipeline). Violet at 267°, in the gap between the
+     blue and the concept purple, and well clear of the personal orange beside it. */
+  --tag-skill:     #7b2fd6;
 
   /* Format chip (how the project was run) — the optional third chip, left of
      the stage one. Green at 98°, the middle of the one wide gap in the hues
@@ -393,12 +396,26 @@ html.photos-first.view-open .tile-img { display: none; }
   color: var(--title-color);
   pointer-events: none;
 }
+/* Render Pipeline's picture is that same red, so its date is white. */
+[data-open='render-pipeline'] .tile-date { color: #fff; }
+/* Living Lamp's photo is tall, and a crop to its middle cuts the top joints off.
+   So the crop starts just under the backdrop's hem, 190px down a photo 1200px
+   wide, whatever the box's shape. (The 100% stops it at the photo's foot.) */
+[data-open='living-lamp'] .tile-media,
+[data-for='living-lamp'] .wrap-hero { container-type: inline-size; }
+[data-open='living-lamp'] .tile-img,
+[data-for='living-lamp'] .wrap-hero-img { object-position: 50% 25%; }
+@supports (width: 1cqi) {
+  [data-open='living-lamp'] .tile-img,
+  [data-for='living-lamp'] .wrap-hero-img { object-position: 50% max(-15.8cqi, 100%); }
+}
 .tile-tag[data-tag='personal']   { --tag-color: var(--tag-personal); }
 /* Stage chip — same block, sitting immediately left of the scope chip. */
 .tile-tag[data-stage='concept']   { --tag-color: var(--tag-concept); }
 .tile-tag[data-stage='prototype'] { --tag-color: var(--tag-prototype); }
 .tile-tag[data-stage='product']   { --tag-color: var(--tag-product); }
 .tile-tag[data-stage='app']       { --tag-color: var(--tag-app); }
+.tile-tag[data-stage='skill']     { --tag-color: var(--tag-skill); }
 /* Format chip — left of the stage chip, on the few projects that have one. */
 .tile-tag[data-format='design sprint'] { --tag-color: var(--tag-sprint); }
 /* "Under construction" ribbon — a top banner overlaid on any tile/section

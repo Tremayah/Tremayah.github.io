@@ -22,7 +22,7 @@ export async function getStaticPaths() {
         slug: id,
         title: `${name} — Raphael Murray-Browne`,
         description: e?.data.description,
-        image: e?.data.cover,
+        image: e?.data.tile ?? e?.data.cover,
       },
     };
   });

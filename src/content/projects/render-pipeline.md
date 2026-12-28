@@ -1,14 +1,15 @@
 ---
-title: "Render Pipeline"
+title: "AI Render Pipeline"
 description: "/cad-photoreal-render is my own Claude skill for turning CAD models into photoreal renders."
 year: 2026
 date: "2026-12"
 category: "Rendering"
 tags: ["Claude Code", "Blender", "Rhino", "Python", "Rendering", "Procedural Materials"]
 scope: "personal"
-stage: "app"
+stage: "skill"
 order: 5
 cover: "/images/render-pipeline/cover.jpg"
+tile: "/images/render-pipeline/tile.jpg"
 ---
 
 I don’t have access to KeyShot, so I built my own AI rendering pipeline. None of this is image generation: an AI agent works directly within Blender on my existing model, positioning decorations, assigning materials, mapping UVs, finding good camera angles, and then running the render on my laptop. The object in every render is my actual 3D model, not an AI’s idea of one.
